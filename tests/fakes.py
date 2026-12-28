@@ -10,10 +10,16 @@ class FakeAttr:
 
 
 class FakeEntry:
-    """Mimics an ldap3 entry: .dn plus mapping-style attribute access."""
+    """Mimics a real ldap3 entry: mapping-style access via `entry["attr"]`.
+
+    The real `EntryBase` exposes the DN only through the `entry_dn`
+    property (there is no `.dn` attribute), so this fake deliberately
+    provides only `entry_dn` — tests must exercise the same shape as a
+    real `Connection.entries` result.
+    """
 
     def __init__(self, dn, attributes):
-        self.dn = dn
+        self.entry_dn = dn
         self._attributes = {name: FakeAttr(value) for name, value in attributes.items()}
 
     def __getitem__(self, name):
@@ -40,10 +46,7 @@ class FakeConn:
         self.entries = []
         self._bound = bind_error is None
         self._uac = uac
-        self._entries = None if entries is None else [
-            FakeEntry(spec["dn"], {k: v for k, v in spec.items() if k != "dn"})
-            for spec in entries
-        ]
+        self._entries = None if entries is None else list(entries)
 
     @property
     def bound(self) -> bool:

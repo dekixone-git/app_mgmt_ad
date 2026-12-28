@@ -1,4 +1,5 @@
 import ssl
+from datetime import datetime, timezone
 
 from ldap3 import SUBTREE, MODIFY_REPLACE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
@@ -19,6 +20,21 @@ def _attr(entry, name, default=""):
     except (KeyError, LDAPException):
         return default
     return default if value is None else value
+
+
+def _is_zero_pwd_last_set(value) -> bool:
+    """True when pwdLastSet means "must change at next logon".
+
+    ldap3 formats pwdLastSet (with the bundled AD schema loaded, which is
+    the Server default) as an AD timestamp datetime, so the raw 0 becomes
+    datetime(1601, 1, 1, UTC); without schema it stays an int or string.
+    """
+    if isinstance(value, datetime):
+        return value == datetime(1601, 1, 1, tzinfo=timezone.utc)
+    try:
+        return int(value) == 0
+    except (TypeError, ValueError):
+        return False
 
 
 def _check_result(conn, operation: str) -> None:
@@ -61,11 +77,11 @@ def search_users(conn, base_dn: str, query: str) -> list[dict]:
     for entry in conn.entries:
         uac = int(_attr(entry, "userAccountControl", 0))
         users.append({
-            "dn": entry.dn,
+            "dn": entry.entry_dn,
             "sam": _attr(entry, "sAMAccountName", ""),
             "display_name": _attr(entry, "displayName", ""),
             "disabled": bool(uac & 2),
-            "must_change_pwd": _attr(entry, "pwdLastSet") == 0,
+            "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
             "uac": uac,
         })
     return users
@@ -84,7 +100,7 @@ def reset_password(conn, dn: str, new_password: str) -> None:
 
 
 def set_disabled(conn, dn: str, disabled: bool) -> None:
-    search_filter = f"(distinguishedName={dn})"
+    search_filter = f"(distinguishedName={escape_filter_chars(dn)})"
     try:
         conn.search(dn, search_filter, attributes=["userAccountControl"])
     except (LDAPException, OSError) as e:

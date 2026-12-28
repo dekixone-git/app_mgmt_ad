@@ -1,7 +1,12 @@
 # tests/test_ad.py
+import ssl
+from datetime import datetime, timezone
+from unittest.mock import MagicMock
+
+import pytest
 from ldap3 import MODIFY_REPLACE
 from app import ad
-from tests.fakes import FakeConn
+from tests.fakes import FakeConn, FakeEntry
 
 
 def test_reset_password_single_modify_with_quoting():
@@ -19,16 +24,68 @@ def test_reset_password_single_modify_with_quoting():
 
 def test_search_users_parses_uac_and_pwdlastset():
     conn = FakeConn(entries=[
-        {"dn": "CN=Boss,DC=x", "sAMAccountName": "boss", "displayName": "The Boss",
-         "userAccountControl": 514, "pwdLastSet": 0},          # 514 = 512+2 → disabled
-        {"dn": "CN=U2,DC=x", "sAMAccountName": "u2", "displayName": "User Two",
-         "userAccountControl": 512, "pwdLastSet": 133000000000000000},
-    ])
+        FakeEntry("CN=Boss,DC=x", {"sAMAccountName": "boss", "displayName": "The Boss",
+                                   "userAccountControl": 514, "pwdLastSet": 0}),
+        FakeEntry("CN=U2,DC=x", {"sAMAccountName": "u2", "displayName": "User Two",
+                                 "userAccountControl": 512,
+                                 "pwdLastSet": 133000000000000000}),
+    ])  # 514 = 512+2 → disabled
     users = ad.search_users(conn, "DC=x", "bo")
     assert users[0] == {"dn": "CN=Boss,DC=x", "sam": "boss", "display_name": "The Boss",
                         "disabled": True, "must_change_pwd": True, "uac": 514}
     assert users[1]["disabled"] is False
     assert users[1]["must_change_pwd"] is False
+
+
+def test_search_users_parses_formatted_pwd_last_set():
+    # Real ldap3 with Server(get_info='SCHEMA') formats pwdLastSet as an AD
+    # timestamp datetime; raw int 0 becomes datetime(1601, 1, 1, UTC).
+    epoch = datetime(1601, 1, 1, tzinfo=timezone.utc)
+    set_at = datetime(2022, 6, 18, 4, 26, 40, tzinfo=timezone.utc)
+    conn = FakeConn(entries=[
+        FakeEntry("CN=A,DC=x", {"sAMAccountName": "a", "userAccountControl": 512,
+                                "pwdLastSet": epoch}),
+        FakeEntry("CN=B,DC=x", {"sAMAccountName": "b", "userAccountControl": 512,
+                                "pwdLastSet": "0"}),
+        FakeEntry("CN=C,DC=x", {"sAMAccountName": "c", "userAccountControl": 512,
+                                "pwdLastSet": set_at}),
+    ])
+    users = ad.search_users(conn, "DC=x", "")
+    assert users[0]["must_change_pwd"] is True
+    assert users[1]["must_change_pwd"] is True
+    assert users[2]["must_change_pwd"] is False
+
+
+def test_search_users_sends_escaped_filter_and_records_call():
+    conn = FakeConn(entries=[])
+    users = ad.search_users(conn, "DC=x", 'a*b(c)\\')
+    assert users == []
+    (base, search_filter, attributes) = conn.search_calls[0]
+    assert base == "DC=x"
+    assert search_filter == ("(&(objectCategory=person)(objectClass=user)"
+                             "(|(sAMAccountName=*a\\2ab\\28c\\29\\5c*)"
+                             "(displayName=*a\\2ab\\28c\\29\\5c*)))")
+    assert attributes == ["sAMAccountName", "displayName",
+                          "userAccountControl", "pwdLastSet"]
+
+
+def test_search_users_missing_display_name_falls_back_to_empty():
+    conn = FakeConn(entries=[
+        FakeEntry("CN=X,DC=x", {"sAMAccountName": "x", "userAccountControl": 512,
+                                "pwdLastSet": 133000000000000000}),
+    ])
+    users = ad.search_users(conn, "DC=x", "x")
+    assert users[0]["display_name"] == ""
+    assert users[0]["sam"] == "x"
+
+
+def test_search_users_raises_on_nonzero_result_code():
+    conn = FakeConn(entries=[])
+    conn.result = {"result": 53, "description": "unwillingToPerform",
+                   "message": "server busy"}
+    with pytest.raises(ad.AdError) as exc:
+        ad.search_users(conn, "DC=x", "bo")
+    assert "unwillingToPerform" in exc.value.message
 
 
 def test_set_disabled_preserves_other_flags():
@@ -37,6 +94,63 @@ def test_set_disabled_preserves_other_flags():
     assert conn.modify_calls[0]["userAccountControl"] == [(MODIFY_REPLACE, 512 + 65536 + 2)]
     ad.set_disabled(conn, "CN=u1", False)
     assert conn.modify_calls[1]["userAccountControl"] == [(MODIFY_REPLACE, 512 + 65536)]
+
+
+def test_set_disabled_escapes_dn_in_search_filter():
+    conn = FakeConn(uac=514)
+    dn = "CN=User (Tmp)\\ Sales,DC=x"
+    ad.set_disabled(conn, dn, False)
+    (base, search_filter, attributes) = conn.search_calls[0]
+    assert base == dn
+    assert search_filter == "(distinguishedName=CN=User \\28Tmp\\29\\5c Sales,DC=x)"
+    assert attributes == ["userAccountControl"]
+    assert conn.modify_calls[0]["userAccountControl"] == [(MODIFY_REPLACE, 512)]
+
+
+def test_set_disabled_raises_when_user_not_found():
+    conn = FakeConn(entries=[])
+    with pytest.raises(ad.AdError) as exc:
+        ad.set_disabled(conn, "CN=ghost", True)
+    assert "CN=ghost" in exc.value.message
+    assert conn.modify_calls == []
+
+
+def test_set_disabled_raises_on_nonzero_result_code():
+    conn = FakeConn(uac=514)
+    conn.result = {"result": 50, "description": "insufficientAccessRights",
+                   "message": "denied"}
+    with pytest.raises(ad.AdError) as exc:
+        ad.set_disabled(conn, "CN=u1", True)
+    assert "denied" in exc.value.message
+
+
+def test_reset_password_raises_on_nonzero_result_code():
+    conn = FakeConn()
+    conn.result = {"result": 19, "description": "constraintViolation",
+                   "message": "password policy"}
+    with pytest.raises(ad.AdError) as exc:
+        ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
+    assert "password policy" in exc.value.message
+    assert len(conn.modify_calls) == 1
+
+
+def test_connect_builds_server_and_passes_kwargs(monkeypatch):
+    ok = FakeConn()
+    factory = MagicMock(return_value=ok)
+    monkeypatch.setattr(ad, "Connection", factory)
+    for verify, expected_validate in (("full", ssl.CERT_REQUIRED),
+                                      ("none", ssl.CERT_NONE)):
+        factory.reset_mock()
+        conn = ad.connect({"dc_host": "10.2.7.2", "ldaps_port": 636,
+                           "ldaps_verify": verify}, "CORP\\u", "pw")
+        assert conn is ok
+        server = factory.call_args.args[0]
+        assert server.host == "10.2.7.2"
+        assert server.port == 636
+        assert server.ssl is True
+        assert server.tls.validate == expected_validate
+        assert factory.call_args.kwargs == {"user": "CORP\\u", "password": "pw",
+                                            "auto_bind": True}
 
 
 def test_connect_wraps_bind_error(monkeypatch):
