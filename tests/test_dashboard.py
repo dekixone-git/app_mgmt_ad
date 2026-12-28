@@ -48,6 +48,15 @@ def test_settings_change_own_password(client, monkeypatch):
     assert admin_store.verify_admin("admin1", "New1!AAAA") is True
 
 
+def test_settings_rejects_short_new_password(client, monkeypatch):
+    login_full(client, monkeypatch)
+    r = client.post("/settings", data={"old_password": "Secret1!A",
+                                       "new_password": "short"})
+    assert r.status_code == 200
+    from app import admin_store
+    assert admin_store.verify_admin("admin1", "Secret1!A") is True
+
+
 def test_dashboard_requires_ad_layer(client):
     client.post("/login", data={"username": "admin1", "password": "Secret1!A"})
     assert client.get("/").status_code == 302

@@ -89,11 +89,13 @@ Contoh di bawah adalah **panduan umum**; nama menu/opsi dapat sedikit berbeda te
 # Trustee: akun/group admin AD yang memakai tool, mis. CORP\AD-RESET-ADMINS
 # /I:S = warisan (inheritance) ke objek anak; /G = grant.
 
-# 1) Hak baca/tulis atribut yang dibutuhkan pada objek user (userAccountControl, pwdLastSet, unicodePwd)
+# 1) Hak baca/tulis atribut yang dibutuhkan pada objek user (userAccountControl, pwdLastSet)
 #    (format dsacls: trustee:rights;attribute;objectClass — verifikasi nama atribut/ACE di lab)
+#    Catatan: akses tulis langsung ke unicodePwd (WP;unicodePwd;user) TIDAK dipakai AD untuk
+#    reset password dan kemungkinan besar redundan/tidak efektif; reset password diberikan
+#    lewat extended right "Reset Password" di langkah 2 di bawah.
 dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;userAccountControl;user"
 dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;pwdLastSet;user"
-dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;unicodePwd;user"
 
 # 2) Extended right "Reset Password" (GUID standar 00299570-246d-11d0-a768-00aa006e0529)
 #    pada objek user di OU tersebut — verifikasi hasilnya dengan:
@@ -148,7 +150,7 @@ Risiko khusus sertifikat **self-signed** di DC: dengan `full`, sertifikat self-s
 - **Tanpa SSO / login terintegrasi Windows**: bind ke AD memakai username/password (simple bind) di atas LDAPS, bukan Kerberos/SSPI. Endpoint `/api/*` mengandalkan cookie sesi aplikasi (lapis lokal + lapis AD), bukan autentikasi Windows.
 - **Tidak ada HTTPS** di aplikasi (lihat catatan keamanan).
 - **Single DC / single domain**: belum mendukung multi-domain/multi-forest; satu `dc_host` dan satu `base_dn` per konfigurasi.
-- **Batas 72 byte password**: bcrypt memotong/menolak password > 72 byte untuk admin lokal; gunakan password admin lokal yang wajar (minimal 8 karakter).
+- **Batas 72 byte password**: bcrypt **menolak** (tidak pernah memotong) password > 72 byte untuk admin lokal — setup/ganti password gagal bila password terlalu panjang; gunakan password admin lokal yang wajar (minimal 8 karakter).
 - Audit log dibatasi tampilan 50 entri terakhir (data lama tetap ada di `admins.db`).
 - Aplikasi mengandalkan `ldap3` untuk format `pwdLastSet` dan error dari AD; pengujian terhadap DC nyata tetap wajib (lihat checklist di bawah).
 

@@ -258,6 +258,8 @@ def create_app() -> Flask:
             if ("confirm_new_password" in form
                     and form.get("confirm_new_password", "") != new_password):
                 error = "Konfirmasi password baru tidak cocok"
+            elif len(new_password) < 8:
+                error = "Password baru minimal 8 karakter"
         if error is None and new_password:
             old_password = form.get("old_password", "")
             if not admin_store.change_own_password(
@@ -289,6 +291,21 @@ def create_app() -> Flask:
         d = dict(config.DEFAULTS)
         d.update(admin1_user="", admin2_user="")
         return d
+
+    def _setup_done_location(http_port: int) -> str:
+        # After setup the server rebinds: keep the relative 302 when the
+        # port is unchanged, otherwise point at the new origin so the
+        # browser follows the redirect to the freshly bound server.
+        if http_port == 8080:
+            return "/setup/done"
+        host = request.host or "localhost"
+        if host.startswith("["):
+            host = host[1:].split("]", 1)[0]
+        elif host.count(":") == 1:
+            host = host.rsplit(":", 1)[0]
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{http_port}/setup/done"
 
     @app.route("/setup", methods=["GET", "POST"])
     def setup():
@@ -356,7 +373,7 @@ def create_app() -> Flask:
         config.save_config(cfg)
         audit.record(audit.ACTION_SETUP, "setup", None, "", "", "ok")
         rebind_event.set()
-        return redirect("/setup/done")
+        return redirect(_setup_done_location(values["http_port"]))
 
     @app.route("/setup/done", methods=["GET"])
     def setup_done():

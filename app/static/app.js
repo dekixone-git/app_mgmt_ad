@@ -158,6 +158,10 @@
       }
       newPassword.value = "";
       confirmPassword.value = "";
+      if (selectedUser && selectedUser.dn === dn) {
+        selectedUser.must_change_pwd = true;
+        updateUserRow(selectedUser);
+      }
       showActionSuccess("Password berhasil di-reset");
     }).catch(function () {
       showActionError("Gagal menghubungi server");

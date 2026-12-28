@@ -153,6 +153,16 @@ def test_connect_builds_server_and_passes_kwargs(monkeypatch):
                                             "auto_bind": True}
 
 
+def test_connect_unexpected_ldaps_verify_fails_closed(monkeypatch):
+    ok = FakeConn()
+    factory = MagicMock(return_value=ok)
+    monkeypatch.setattr(ad, "Connection", factory)
+    ad.connect({"dc_host": "10.2.7.2", "ldaps_port": 636,
+                "ldaps_verify": "bogus"}, "CORP\\u", "pw")
+    server = factory.call_args.args[0]
+    assert server.tls.validate == ssl.CERT_REQUIRED
+
+
 def test_connect_wraps_bind_error(monkeypatch):
     monkeypatch.setattr(ad, "Connection", lambda *a, **k: FakeConn(bind_error=True))
     try:

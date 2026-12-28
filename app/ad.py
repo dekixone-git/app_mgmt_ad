@@ -48,7 +48,8 @@ def _check_result(conn, operation: str) -> None:
 
 
 def connect(cfg: dict, username: str, password: str):
-    tls = Tls(validate=ssl.CERT_REQUIRED if cfg["ldaps_verify"] == "full" else ssl.CERT_NONE)
+    # Fail closed: only explicit "none" disables verification.
+    tls = Tls(validate=ssl.CERT_NONE if cfg["ldaps_verify"] == "none" else ssl.CERT_REQUIRED)
     server = Server(cfg["dc_host"], port=cfg["ldaps_port"], use_ssl=True, tls=tls)
     try:
         conn = Connection(server, user=username, password=password, auto_bind=True)

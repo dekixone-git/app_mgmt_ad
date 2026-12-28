@@ -1,14 +1,14 @@
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
 class Session:
     local_admin: str
     ad_user: str
-    ad_password: str
+    ad_password: str = field(repr=False)
     last_active: float
     ad_ok: bool
 
