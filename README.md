@@ -1,0 +1,178 @@
+# ADAdminTool — Portable Admin Tool untuk Reset Password & Enable/Disable Akun Active Directory
+
+Aplikasi **admin-only** berbentuk satu file EXE (`ADAdminTool.exe`) yang dijalankan di laptop admin (Windows) dan diakses lewat browser. Tool ini dipakai untuk mereset password user Active Directory (AD) dan mengaktifkan/menonaktifkan akun, tanpa perlu RDP ke server AD. Tidak ada self-service untuk user biasa.
+
+## Ringkasan & Fitur
+
+- **Reset password user AD**, sekaligus menandai akun dengan flag **"User must change password at next logon"** (`pwdLastSet = 0`), sehingga user wajib mengganti password saat login berikutnya.
+- **Enable / Disable akun** (`userAccountControl`, bit `ACCOUNTDISABLE` 0x0002).
+- **Pencarian user** di AD berdasarkan `sAMAccountName` atau `displayName` di dalam base DN/OU target.
+- **Audit log** lokal (SQLite) berisi **50 entri terakhir**: waktu, admin lokal, akun AD, aksi, target, status. Audit log **tidak pernah menyimpan password**.
+- **Settings**: ubah DC host, port LDAPS, base DN, port HTTP, session timeout, mode verifikasi LDAPS (`full`/`none`), dan ganti password admin lokal milik sendiri.
+- **Login 2 lapis**: akun admin lokal (bcrypt) lalu kredensial AD milik admin; auto-lock setelah idle (default 15 menit).
+- **Portable**: satu file `ADAdminTool.exe`, tanpa instalasi Python/server tambahan. Template HTML/CSS/JS ikut di-bundle di dalam EXE.
+- **Tidak ada unlock akun** (account lockout) — di luar scope.
+- **Admin-only**, tanpa self-service, tanpa SSO/login terintegrasi Windows.
+
+## Cara Menjalankan
+
+1. Salin `dist\ADAdminTool.exe` ke folder khusus di laptop admin (mis. `C:\ADAdminTool\`). Folder ini harus bisa ditulis karena aplikasi membuat file runtime di folder yang sama dengan EXE.
+2. Jalankan `ADAdminTool.exe` (double-click atau dari PowerShell). EXE ini **windowed** (tanpa jendela console).
+3. **First-run / belum terkonfigurasi** (belum ada `config.json`): aplikasi mendengarkan di **`127.0.0.1:8080`** (localhost saja). Buka browser **di laptop yang menjalankan EXE** ke `http://localhost:8080/setup`. Wizard `/setup` hanya bisa diakses dari localhost; akses dari perangkat lain ditolak (403). Isi:
+   - DC Host (default `10.2.7.2`), LDAPS Port (default `636`), Base DN / OU target, dan mode LDAPS Verify (`full`/`none`).
+   - HTTP Port aplikasi (default `8080`).
+   - Dua akun admin lokal (username berbeda, password masing-masing minimal 8 karakter).
+4. Setelah wizard selesai, aplikasi **rebind** ke `0.0.0.0:<http_port>` (semua interface jaringan) dan bisa diakses dari laptop/perangkat lain di LAN melalui `http://<ip-laptop>:<port>` (halaman selesai setup menampilkan alamatnya). Windows Firewall mungkin meminta izin saat pertama kali dijalankan — izinkan hanya untuk jaringan internal/terbatas.
+5. **Menjalankan ulang / graceful restart**: hentikan proses lalu jalankan EXE lagi. Di build windowed tidak ada console untuk Ctrl+C; hentikan lewat Task Manager atau PowerShell. **Catatan penting**: EXE onefile PyInstaller berjalan sebagai **dua proses `ADAdminTool.exe`** (bootloader induk yang mengekstrak arsip + proses anak yang menjalankan aplikasi). Menghentikan hanya proses induk (mis. `Stop-Process` pada PID dari `Start-Process`) **tidak** menghentikan proses anak yang memegang port. Hentikan **semua** proses `ADAdminTool.exe`, misalnya:
+   ```powershell
+   Get-Process ADAdminTool -ErrorAction SilentlyContinue | Stop-Process -Force
+   ```
+   atau `taskkill /IM ADAdminTool.exe /F`. Untuk debug dengan output console, lihat bagian Build di bawah (build varian console **hanya untuk debug**).
+6. **File runtime** dibuat di folder yang sama dengan EXE:
+   - `config.json` — konfigurasi (DC host, port LDAPS, base DN, port HTTP, session timeout, `ldaps_verify`). Tidak berisi password.
+   - `admins.db` — SQLite berisi hash bcrypt 2 akun admin lokal dan audit log.
+   Keduanya tidak ikut di-commit ke git dan boleh dihapus untuk reset (lihat prosedur pemulihan admin).
+
+## 1. Cara Kerja Login 2 Lapis + Auto-Lock
+
+1. **Lapis 1 — Admin lokal**: buka `http://<ip-laptop>:<port>`, login dengan salah satu dari 2 akun admin lokal (password diverifikasi terhadap hash bcrypt di `admins.db`). Cookie sesi bersifat `HttpOnly`, `SameSite=Lax`, dan token di-generate acak; sesi disimpan di memori proses.
+2. **Lapis 2 — Kredensial AD**: setelah login lokal berhasil, admin diminta memasukkan **username dan password akun AD miliknya sendiri**. Aplikasi melakukan bind LDAPS ke DC dengan kredensial tersebut. Jika gagal, dashboard tidak terbuka. Kredensial AD ini dipakai ulang untuk setiap operasi selama sesi aktif (tidak diminta ulang per operasi).
+3. **Penyimpanan kredensial AD**: hanya di **memori proses** (session server-side). Tidak pernah ditulis ke disk, `config.json`, `admins.db`, audit log, maupun log aplikasi.
+4. **Auto-lock (default 15 menit idle, dapat diubah di Settings)**: setelah tidak ada aktivitas melewati batas idle, **hanya lapis AD yang di-drop** — username/password AD dihapus dari memori dan `ad_ok` dimatikan. Sesi admin lokal tetap aktif, sehingga layar akan meminta **re-enter kredensial AD saja** (tidak perlu login lokal ulang). Setiap request yang masuk memperpanjang timer idle.
+5. **Logout** menghapus sesi beserta kredensial AD dari memori dan menghapus cookie.
+6. **Rate limit login gagal**: berlaku untuk login lokal, login AD, dan re-auth AD — **5 percobaan gagal per alamat IP** memicu blokir sementara **30 detik** (HTTP 429 "Terlalu banyak percobaan gagal; coba lagi nanti"). Login sukses mereset hitungan.
+
+## 2. Setup Delegasi AD
+
+Aplikasi **tidak** memakai akun service tersimpan. Setiap admin memakai **akun AD-nya sendiri** saat bind LDAPS. Karena itu akun AD admin tersebut (atau group yang beranggotakan akun admin) harus didelegasikan hak di **OU target** (base DN yang diisi di wizard) — bukan di seluruh domain, kecuali memang diinginkan.
+
+Hak minimum yang dibutuhkan pada objek user di OU target:
+
+| Operasi aplikasi | Atribut / hak AD yang dibutuhkan |
+|---|---|
+| Login (bind LDAPS) | Akun AD valid; tidak perlu hak khusus. |
+| Cari user (`/api/users`) | Baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` dan daftar isi OU (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
+| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet` (aplikasi mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify). |
+| Enable / Disable akun | Baca dan tulis `userAccountControl` pada objek user di OU target. |
+
+Catatan teknis:
+
+- Reset password lewat LDAP hanya diterima AD bila koneksi terenkripsi — aplikasi selalu memakai **LDAPS** (`use_ssl=True`), bukan LDAP polos.
+- Jika akun AD admin tidak punya hak, error LDAP dari DC ditampilkan apa adanya di UI (tidak disembunyikan).
+- Aplikasi tidak memvalidasi kebijakan password AD; password baru diteruskan ke AD dan error complexity/minimum length dari DC ditampilkan ke admin.
+
+### Contoh langkah delegasi (ADUC)
+
+Contoh di bawah adalah **panduan umum**; nama menu/opsi dapat sedikit berbeda tergantung versi Windows Server. **Verifikasi di lab/OU uji lebih dulu dan catat perubahan sebelum diterapkan ke produksi.** Ganti nama OU, domain, dan akun/group sesuai lingkungan Anda.
+
+**A. Lewat wizard "Delegate Control" di Active Directory Users and Computers (ADUC):**
+
+1. Buka **Active Directory Users and Computers** dengan akun yang berhak mendelegasikan (mis. Domain Admin / Enterprise Admin).
+2. Klik kanan **OU target** → **Delegate Control…** → **Next**.
+3. Tambahkan akun/group admin AD yang akan memakai tool (mis. group `AD-RESET-ADMINS`) → **Next**.
+4. Pilih **Create a custom task to delegate** → **Next**.
+5. Pilih **Only the following objects in the folder** → centang **User objects** → **Next**.
+6. Centang **General** dan **Property-specific** (plus bila tersedia, opsi *Reset Password* tidak muncul di sini — reset password diatur di langkah terpisah di bawah), lalu pada daftar izin centang minimal:
+   - **Read** dan **Write** untuk atribut `userAccountControl`
+   - **Read** dan **Write** untuk atribut `pwdLastSet`
+   - **Read** untuk atribut `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` (bila pembacaan belum diizinkan secara default)
+   → **Next** → **Finish**.
+7. Untuk **Reset Password**, jalankan **Delegate Control** lagi pada OU yang sama → pilih akun/group yang sama → **Create a custom task** → pilih **Only the following objects in the folder** → **User objects** → lalu centang tugas bawaan **Reset user passwords and force password change at next logon** (opsi ini memberi extended right *Reset Password* beserta hak terkait `pwdLastSet`) → **Next** → **Finish**.
+8. Uji dengan akun admin AD tersebut pada **user uji khusus** di OU target: search, reset password, disable, enable.
+
+**B. Contoh templat `dsacls` (perlu verifikasi):**
+
+> **Peringatan:** perintah `dsacls` di bawah adalah **templat yang belum diverifikasi terhadap DC produksi Anda**. Sintaks/ACE dapat berbeda antar versi Windows Server. Jalankan dan uji dulu di OU uji/lab, periksa hasilnya dengan `dsacls "OU=..."`, dan jangan menempel langsung ke OU produksi tanpa verifikasi pemilik DC.
+
+```powershell
+# Templat — GANTI OU, domain, dan trustee sesuai lingkungan Anda.
+# Trustee: akun/group admin AD yang memakai tool, mis. CORP\AD-RESET-ADMINS
+# /I:S = warisan (inheritance) ke objek anak; /G = grant.
+
+# 1) Hak baca/tulis atribut yang dibutuhkan pada objek user (userAccountControl, pwdLastSet, unicodePwd)
+#    (format dsacls: trustee:rights;attribute;objectClass — verifikasi nama atribut/ACE di lab)
+dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;userAccountControl;user"
+dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;pwdLastSet;user"
+dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:WP;unicodePwd;user"
+
+# 2) Extended right "Reset Password" (GUID standar 00299570-246d-11d0-a768-00aa006e0529)
+#    pada objek user di OU tersebut — verifikasi hasilnya dengan:
+#    dsacls "OU=Users,DC=corp,DC=local"
+dsacls "OU=Users,DC=corp,DC=local" /I:S /G "CORP\AD-RESET-ADMINS:CA;00299570-246d-11d0-a768-00aa006e0529;user"
+```
+
+> Catatan: bila ragu, gunakan jalur **A (ADUC Delegate Control)** dan uji di OU uji. Aplikasi hanya membutuhkan hak di atas; tidak perlu Domain Admin penuh.
+
+### Koneksi LDAPS ke DC
+
+- Gunakan **LDAPS** ke DC pada **port 636** (default), atau **port 3269** untuk Global Catalog (bila memang memakai GC). Aplikasi tidak memakai LDAP polos (389) maupun StartTLS.
+- Port LDAPS dan DC host diatur di wizard / Settings. `ldaps_verify` mengatur verifikasi sertifikat server (lihat bagian 5).
+- Pastikan laptop admin dapat menjangkau `dc_host:ldaps_port` (firewall jaringan) dan sertifikat DC terpercaya bila memakai mode `full`.
+
+## 3. Prosedur Pemulihan Admin Lokal
+
+Jika kedua admin lokal lupa password atau tidak bisa login (dan **tidak ada backdoor** maupun recovery key):
+
+1. Hentikan **semua** proses `ADAdminTool.exe` (lihat catatan dua proses di bagian Cara Menjalankan).
+2. Di folder tempat EXE berada, hapus (atau pindahkan sebagai backup) dua file:
+   - `admins.db`
+   - `config.json`
+3. Jalankan ulang `ADAdminTool.exe`.
+4. Aplikasi kembali ke kondisi belum terkonfigurasi dan mendengarkan di **`http://127.0.0.1:8080`** (localhost saja). Buka browser di laptop tersebut ke `http://127.0.0.1:8080/setup` (atau `http://localhost:8080/setup`) dan selesaikan wizard: buat 2 akun admin lokal baru, isi ulang konfigurasi DC/LDAPS/Base DN/port HTTP.
+5. Setelah selesai, aplikasi rebind ke `0.0.0.0:<http_port>` dan siap dipakai lagi.
+
+Konsekuensi: menghapus `admins.db` juga menghapus riwayat **audit log** lama. Karena itu lakukan backup file sebelum dihapus bila riwayat audit masih dibutuhkan.
+
+## 4. Catatan Keamanan
+
+- **HTTP internal tanpa TLS**: dashboard dan login berjalan di HTTP biasa (cookie sesi tidak memakai atribut `Secure`). Password admin lokal dan kredensial AD melewati jaringan LAN dalam bentuk yang dilindungi hanya oleh HTTP — jangan mengekspos port aplikasi ke internet/Wi-Fi publik, dan batasi akses jaringan (firewall Windows, VLAN/ACL internal, hanya laptop/segmen admin). Untuk keamanan lebih tinggi, pertimbangkan reverse proxy HTTPS di kemudian hari (belum termasuk di tool ini).
+- **Kredensial AD in-memory saja**: username/password AD admin hanya disimpan di memori sesi server, tidak pernah ditulis ke `config.json`, `admins.db`, audit log, atau file log. Kredensial di-drop saat idle timeout / logout / proses dihentikan.
+- **Password admin lokal** disimpan sebagai hash **bcrypt** (cost 12) di `admins.db`, bukan plaintext.
+- **Audit log tidak pernah menyimpan password** — hanya metadata: waktu (UTC), admin lokal, akun AD, aksi, target (DN/username), detail perubahan setting (nama field, bukan nilai password), status. Audit log menampilkan 50 entri terakhir.
+- **Rate limit login gagal**: 5 percobaan gagal per IP → blokir 30 detik (mengurangi brute-force dari LAN).
+- **Binding `0.0.0.0`** setelah setup berarti aplikasi dapat diakses dari perangkat lain di jaringan yang dapat menjangkau port tersebut. Saat belum terkonfigurasi, aplikasi hanya bind ke `127.0.0.1:8080` dan wizard menolak akses non-localhost.
+- **Tidak ada tambah/hapus admin dari UI**; tiap admin hanya bisa mengganti password-nya sendiri lewat Settings (perlu password lama).
+
+## 5. Verifikasi Sertifikat LDAPS: `full` vs `none`
+
+- **`full` (disarankan, default)**: `ldap3` memakai `ssl.CERT_REQUIRED` — sertifikat DC harus valid dan **dipercaya oleh trust store Windows** laptop admin (CA internal perusahaan yang di-install di laptop, atau CA publik). Hostname/IP pada sertifikat harus cocok dengan `dc_host`. Bila tidak terpenuhi, bind/login gagal dengan error sertifikat — perbaiki sertifikat/CA atau isi `dc_host` sesuai nama di sertifikat.
+- **`none`**: `ldap3` memakai `ssl.CERT_NONE` — TLS tetap terenkripsi, tetapi **sertifikat DC tidak diverifikasi**. Koneksi rentan terhadap **MITM** (penyerang di jaringan bisa menyamar sebagai DC dan menangkap kredensial AD admin yang dikirim saat bind). Mode ini hanya untuk darurat sementara atau lab dengan DC self-signed yang belum bisa dipasang CA-nya, dan sebaiknya segera dikembalikan ke `full`.
+
+Risiko khusus sertifikat **self-signed** di DC: dengan `full`, sertifikat self-signed akan ditolak kecuali sertifikat/CA-nya diimpor ke trust store laptop admin (dan namanya cocok dengan `dc_host`). Jangan gunakan `none` sebagai solusi permanen hanya karena sertifikat self-signed; lebih baik install CA internal atau impor sertifikat DC yang benar.
+
+## Catatan & Limitasi
+
+- **Tidak ada unlock akun** (account lockout) — hanya reset password dan enable/disable.
+- **Tidak ada tambah/hapus akun admin lokal dari UI**; jumlah admin tetap 2 dari wizard. Ganti password hanya untuk diri sendiri. Untuk mengganti username/jumlah admin, gunakan prosedur pemulihan admin (hapus `admins.db` + `config.json`, setup ulang).
+- **Mengubah `http_port` di Settings butuh restart EXE** agar binding baru berlaku; nilai tersimpan di `config.json` dan dipakai saat start berikutnya. Perubahan `dc_host`, `ldaps_port`, `base_dn`, `ldaps_verify`, `session_timeout_min` dibaca untuk request berikutnya (timeout sesi baru juga langsung diterapkan).
+- **Tanpa SSO / login terintegrasi Windows**: bind ke AD memakai username/password (simple bind) di atas LDAPS, bukan Kerberos/SSPI. Endpoint `/api/*` mengandalkan cookie sesi aplikasi (lapis lokal + lapis AD), bukan autentikasi Windows.
+- **Tidak ada HTTPS** di aplikasi (lihat catatan keamanan).
+- **Single DC / single domain**: belum mendukung multi-domain/multi-forest; satu `dc_host` dan satu `base_dn` per konfigurasi.
+- **Batas 72 byte password**: bcrypt memotong/menolak password > 72 byte untuk admin lokal; gunakan password admin lokal yang wajar (minimal 8 karakter).
+- Audit log dibatasi tampilan 50 entri terakhir (data lama tetap ada di `admins.db`).
+- Aplikasi mengandalkan `ldap3` untuk format `pwdLastSet` dan error dari AD; pengujian terhadap DC nyata tetap wajib (lihat checklist di bawah).
+
+## Build dari Source (untuk pengembang)
+
+Prasyarat: Python 3.14 (`.venv` di repo) dengan dependensi di `requirements.txt` (`flask`, `ldap3`, `bcrypt`, `pytest`, `pyinstaller`).
+
+```powershell
+# dari root repo
+.\.venv\Scripts\python.exe -m PyInstaller ADAdminTool.spec --noconfirm
+```
+
+- Spec: `ADAdminTool.spec` — **onefile**, `Analysis(['app/main.py'], pathex=['.'])`, `datas=[("app/templates", "app/templates"), ("app/static", "app/static")]`, hidden import `ldap3` (termasuk `ldap3.core.exceptions`, `ldap3.utils.conv`), nama `ADAdminTool`, `console=False` (windowed).
+- Output: `dist\ADAdminTool.exe` (single-file). `build\` dan `dist\` tidak di-commit.
+- **Varian console hanya untuk debug**: ubah sementara `console=True` di `ADAdminTool.spec` lalu build ulang untuk melihat traceback startup di terminal; jangan distribusikan varian console. EXE yang didistribusikan tetap `console=False`. Alternatif tanpa build: jalankan `.\.venv\Scripts\python.exe -m app.main` dari root repo (akan memakai `config.json`/`admins.db` di root repo).
+- Tes: `.\.venv\Scripts\python.exe -m pytest -q`.
+
+## Checklist Acceptance Manual (bersama pemilik DC `10.2.7.2`)
+
+Checklist berikut **dijalankan manual** bersama pemilik DC `10.2.7.2` menggunakan **user uji khusus** (bukan akun produksi). Jangan dijalankan otomatis oleh tool/CI.
+
+- [ ] 1. Wizard first-run dari localhost; setelah selesai, akses dari laptop kedua via `http://<ip>:8080` berhasil.
+- [ ] 2. Login dua lapis dengan akun AD berhak reset → dashboard terbuka.
+- [ ] 3. Search user uji → reset password → user uji login dan **diminta ganti password** (flag bekerja).
+- [ ] 4. Disable user uji → login ditolak DC → enable kembali → login normal.
+- [ ] 5. Idle 15 menit → diminta re-enter kredensial AD saja; sesi lokal tetap.
+- [ ] 6. Audit log menampilkan semua aksi di langkah 3–5.
