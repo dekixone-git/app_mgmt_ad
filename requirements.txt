@@ -1,0 +1,5 @@
+flask
+ldap3
+bcrypt
+pytest
+pyinstaller
