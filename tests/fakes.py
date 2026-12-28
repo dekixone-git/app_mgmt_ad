@@ -1,0 +1,70 @@
+# tests/fakes.py
+# Test doubles for ldap3, shared by ad and web tests.
+
+
+class FakeAttr:
+    """Mimics an ldap3 attribute holder: entry["attr"].value."""
+
+    def __init__(self, value):
+        self.value = value
+
+
+class FakeEntry:
+    """Mimics an ldap3 entry: .dn plus mapping-style attribute access."""
+
+    def __init__(self, dn, attributes):
+        self.dn = dn
+        self._attributes = {name: FakeAttr(value) for name, value in attributes.items()}
+
+    def __getitem__(self, name):
+        return self._attributes[name]
+
+    def __contains__(self, name):
+        return name in self._attributes
+
+
+class FakeConn:
+    """Minimal ldap3.Connection stand-in.
+
+    With `entries` given, every search returns those entries unchanged
+    (simple mode). Without `entries`, a search synthesizes one entry for
+    the searched base carrying `uac`, so set_disabled exercises the LDAP
+    roundtrip instead of reading the ctor arg directly.
+    """
+
+    def __init__(self, entries=None, bind_error=None, uac=512):
+        self.bind_error = bind_error
+        self.result = {"result": 0}
+        self.modify_calls = []
+        self.search_calls = []
+        self.entries = []
+        self._bound = bind_error is None
+        self._uac = uac
+        self._entries = None if entries is None else [
+            FakeEntry(spec["dn"], {k: v for k, v in spec.items() if k != "dn"})
+            for spec in entries
+        ]
+
+    @property
+    def bound(self) -> bool:
+        return self._bound
+
+    def search(self, base, filter, attributes=None, **_ignored):
+        # Extra ldap3 kwargs (search_scope, size_limit, ...) are ignored.
+        self.search_calls.append((base, filter, attributes))
+        if self._entries is None:
+            self.entries = [FakeEntry(base, {"userAccountControl": self._uac})]
+        else:
+            self.entries = list(self._entries)
+        return True
+
+    def modify(self, dn, changes):
+        self.modify_calls.append(dict(changes))
+        return True
+
+    def extend(self, *args, **kwargs):
+        # Present for ldap3.Connection interface parity; unused by ad.py.
+        return None
+
+    def unbind(self):
+        self._bound = False
