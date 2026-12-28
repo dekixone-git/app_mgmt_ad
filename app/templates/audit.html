@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Audit{% endblock %}
+{% block content %}
+<h1>Audit Log</h1>
+<table class="data-table">
+  <thead>
+    <tr>
+      <th>Waktu</th>
+      <th>Admin Lokal</th>
+      <th>User AD</th>
+      <th>Aksi</th>
+      <th>Target</th>
+      <th>Detail</th>
+      <th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for e in entries %}
+    <tr>
+      <td>{{ e.ts }}</td>
+      <td>{{ e.local_admin }}</td>
+      <td>{{ e.ad_user }}</td>
+      <td>{{ e.action }}</td>
+      <td>{{ e.target }}</td>
+      <td>{{ e.detail }}</td>
+      <td>{{ e.status }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">Belum ada log audit.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

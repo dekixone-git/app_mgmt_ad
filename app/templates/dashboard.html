@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+<section class="panel">
+  <label for="search-input">Cari user (sAMAccountName / display name)</label>
+  <input type="search" id="search-input" placeholder="Ketik nama atau sam..." autocomplete="off">
+  <p id="search-error" class="error" role="alert"></p>
+  <table id="users-table" class="data-table">
+    <thead>
+      <tr>
+        <th>sAMAccountName</th>
+        <th>Display Name</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="users-body"></tbody>
+  </table>
+</section>
+
+<section id="action-panel" class="panel hidden">
+  <h2>Aksi: <span id="selected-name"></span></h2>
+  <p id="selected-dn" class="muted"></p>
+  <p id="action-error" class="error" role="alert"></p>
+  <p id="action-success" class="success" role="status"></p>
+  <form id="reset-form">
+    <label>Password baru
+      <input type="password" id="new-password" autocomplete="new-password" required>
+    </label>
+    <label>Konfirmasi password
+      <input type="password" id="confirm-password" autocomplete="new-password" required>
+    </label>
+    <button type="submit">Reset Password</button>
+  </form>
+  <button type="button" id="toggle-disabled"></button>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% endblock %}

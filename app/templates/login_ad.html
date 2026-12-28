@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <title>Login Active Directory</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="login-page">
   <h1>Login Active Directory</h1>
-  {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <form method="post" action="/login/ad">
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ form_action | default('/login/ad') }}" class="login-card">
     <label>Username AD <input type="text" name="ad_username" required></label>
     <label>Password AD <input type="password" name="ad_password" required></label>
     <button type="submit">Masuk</button>
