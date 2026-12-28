@@ -1,7 +1,10 @@
 import functools
+import socket
+from threading import Event, Thread
 
 from flask import (Flask, current_app, jsonify, make_response, redirect,
                    render_template, request)
+from werkzeug.serving import make_server
 
 from app import ad, admin_store, audit, config
 from app.auth import RateLimiter, SessionStore
@@ -9,6 +12,32 @@ from app.auth import RateLimiter, SessionStore
 # Module reference for patching in tests (ruling R6): routes call
 # ad_module.connect(...) so tests can patch main.ad_module.connect.
 ad_module = ad
+
+# Ruling R6/R7: set by a successful POST /setup; serve() waits on it,
+# shuts the old server down and rebinds according to compute_bind().
+rebind_event = Event()
+
+_LOCAL_ADDRS = {"127.0.0.1", "::1"}
+
+
+def compute_bind(is_configured: bool, cfg: dict | None = None) -> tuple[str, int]:
+    if not is_configured:
+        return ("127.0.0.1", 8080)
+    port = cfg["http_port"] if cfg and "http_port" in cfg else config.DEFAULTS["http_port"]
+    return ("0.0.0.0", port)
+
+
+def serve():
+    cfg = config.load_config()
+    host, port = compute_bind(cfg is not None, cfg)
+    while True:
+        srv = make_server(host, port, app)
+        Thread(target=srv.serve_forever, daemon=True).start()
+        rebind_event.wait()
+        rebind_event.clear()
+        srv.shutdown()
+        cfg = config.load_config()
+        host, port = compute_bind(cfg is not None, cfg)
 
 
 def _cfg() -> dict:
@@ -252,6 +281,95 @@ def create_app() -> Flask:
                      session.ad_user, "", ",".join(changed), "ok")
         return redirect("/settings")
 
+    def _setup_allowed() -> bool:
+        return (request.remote_addr in _LOCAL_ADDRS
+                and not config.is_configured())
+
+    def _setup_defaults() -> dict:
+        d = dict(config.DEFAULTS)
+        d.update(admin1_user="", admin2_user="")
+        return d
+
+    @app.route("/setup", methods=["GET", "POST"])
+    def setup():
+        if not _setup_allowed():
+            return "Forbidden", 403
+        if request.method == "GET":
+            return render_template("setup.html", form=_setup_defaults(),
+                                   error=None), 200
+
+        form = request.form
+        values = {
+            "dc_host": form.get("dc_host", "").strip(),
+            "ldaps_port": form.get("ldaps_port", "").strip(),
+            "base_dn": form.get("base_dn", "").strip(),
+            "http_port": form.get("http_port", "").strip(),
+            "ldaps_verify": form.get("ldaps_verify", ""),
+            "admin1_user": form.get("admin1_user", "").strip(),
+            "admin2_user": form.get("admin2_user", "").strip(),
+        }
+        admin1_pass = form.get("admin1_pass", "")
+        admin2_pass = form.get("admin2_pass", "")
+
+        error = None
+        if not values["dc_host"]:
+            error = "dc_host tidak boleh kosong"
+        elif not values["base_dn"]:
+            error = "base_dn tidak boleh kosong"
+        elif values["ldaps_verify"] not in {"full", "none"}:
+            error = "ldaps_verify harus full atau none"
+        if error is None:
+            for field in ("ldaps_port", "http_port"):
+                value = _parse_int(values[field])
+                if value is None or not 1 <= value <= 65535:
+                    error = f"{field} harus bilangan bulat 1-65535"
+                    break
+                values[field] = value
+        if error is None:
+            if not values["admin1_user"] or not values["admin2_user"]:
+                error = "Username admin tidak boleh kosong"
+            elif values["admin1_user"] == values["admin2_user"]:
+                error = "Username admin harus berbeda"
+            elif len(admin1_pass) < 8 or len(admin2_pass) < 8:
+                error = "Password admin minimal 8 karakter"
+
+        if error is None:
+            try:
+                admin_store.create_admins([
+                    (values["admin1_user"], admin1_pass),
+                    (values["admin2_user"], admin2_pass),
+                ])
+            except ValueError:
+                error = "Data admin tidak valid (username duplikat atau password terlalu panjang)"
+
+        if error is not None:
+            return render_template("setup.html", form=values, error=error), 200
+
+        cfg = {
+            "dc_host": values["dc_host"],
+            "ldaps_port": values["ldaps_port"],
+            "base_dn": values["base_dn"],
+            "http_port": values["http_port"],
+            "ldaps_verify": values["ldaps_verify"],
+            "session_timeout_min": config.DEFAULTS["session_timeout_min"],
+        }
+        config.save_config(cfg)
+        audit.record(audit.ACTION_SETUP, "setup", None, "", "", "ok")
+        rebind_event.set()
+        return redirect("/setup/done")
+
+    @app.route("/setup/done", methods=["GET"])
+    def setup_done():
+        if request.remote_addr not in _LOCAL_ADDRS:
+            return "Forbidden", 403
+        cfg = config.load_config() or dict(config.DEFAULTS)
+        try:
+            lan_ip = socket.gethostbyname(socket.gethostname())
+        except OSError:
+            lan_ip = "<ip-laptop>"
+        return render_template("setup_done.html", lan_ip=lan_ip,
+                               http_port=cfg["http_port"]), 200
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
@@ -331,3 +449,7 @@ def create_app() -> Flask:
 
 
 app = create_app()
+
+
+if __name__ == "__main__":
+    serve()

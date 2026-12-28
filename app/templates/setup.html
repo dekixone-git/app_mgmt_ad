@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Setup Awal</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-page">
+  <h1>Setup Awal</h1>
+  <p class="warning" role="note">Peringatan: wizard ini hanya bisa dibuka dari laptop yang menjalankan EXE (localhost only).</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/setup" class="login-card">
+    <section class="panel">
+      <h2>1. Active Directory</h2>
+      <label>DC Host
+        <input type="text" name="dc_host" value="{{ form.dc_host }}" required>
+      </label>
+      <label>LDAPS Port
+        <input type="number" name="ldaps_port" value="{{ form.ldaps_port }}" min="1" max="65535" required>
+      </label>
+      <label>Base DN
+        <input type="text" name="base_dn" value="{{ form.base_dn }}" placeholder="DC=corp,DC=local" required>
+      </label>
+      <label>LDAPS Verify
+        <select name="ldaps_verify">
+          <option value="full" {% if form.ldaps_verify == "full" %}selected{% endif %}>full</option>
+          <option value="none" {% if form.ldaps_verify == "none" %}selected{% endif %}>none</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="panel">
+      <h2>2. HTTP</h2>
+      <label>HTTP Port
+        <input type="number" name="http_port" value="{{ form.http_port }}" min="1" max="65535" required>
+      </label>
+    </section>
+
+    <section class="panel">
+      <h2>3. Akun Admin Lokal</h2>
+      <label>Username Admin 1
+        <input type="text" name="admin1_user" value="{{ form.admin1_user }}" required>
+      </label>
+      <label>Password Admin 1
+        <input type="password" name="admin1_pass" minlength="8" autocomplete="new-password" required>
+      </label>
+      <label>Username Admin 2
+        <input type="text" name="admin2_user" value="{{ form.admin2_user }}" required>
+      </label>
+      <label>Password Admin 2
+        <input type="password" name="admin2_pass" minlength="8" autocomplete="new-password" required>
+      </label>
+    </section>
+
+    <button type="submit">Selesaikan Setup</button>
+  </form>
+</body>
+</html>
