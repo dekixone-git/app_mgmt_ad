@@ -1,51 +1,58 @@
 {% extends "base.html" %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<h1>Settings</h1>
+<div class="page-header">
+  <div>
+    <h1>Settings</h1>
+    <p class="page-subtitle">Atur koneksi Active Directory, sesi aplikasi, dan password admin lokal Anda.</p>
+  </div>
+</div>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
-<section class="panel">
-  <h2>Konfigurasi</h2>
-  <form method="post" action="/settings">
-    <label>DC Host
-      <input type="text" name="dc_host" value="{{ cfg.dc_host }}" required>
-    </label>
-    <label>LDAPS Port
-      <input type="number" name="ldaps_port" value="{{ cfg.ldaps_port }}" min="1" max="65535" required>
-    </label>
-    <label>Base DN
-      <input type="text" name="base_dn" value="{{ cfg.base_dn }}" required>
-    </label>
-    <label>HTTP Port
-      <input type="number" name="http_port" value="{{ cfg.http_port }}" min="1" max="65535" required>
-    </label>
-    <p class="muted">Catatan: mengubah HTTP Port memerlukan restart EXE/aplikasi agar berlaku.</p>
-    <label>Session Timeout (menit)
-      <input type="number" name="session_timeout_min" value="{{ cfg.session_timeout_min }}" min="1" required>
-    </label>
-    <label>LDAPS Verify
-      <select name="ldaps_verify">
-        <option value="full" {% if cfg.ldaps_verify == "full" %}selected{% endif %}>full</option>
-        <option value="none" {% if cfg.ldaps_verify == "none" %}selected{% endif %}>none</option>
-      </select>
-    </label>
-    <button type="submit">Simpan Konfigurasi</button>
-  </form>
-</section>
+<div class="settings-grid">
+  <section class="panel">
+    <h2>Konfigurasi</h2>
+    <form method="post" action="/settings" class="stack-form">
+      <label>DC Host
+        <input type="text" name="dc_host" value="{{ cfg.dc_host }}" required>
+      </label>
+      <label>LDAPS Port
+        <input type="number" name="ldaps_port" value="{{ cfg.ldaps_port }}" min="1" max="65535" required>
+      </label>
+      <label>Base DN
+        <input type="text" name="base_dn" value="{{ cfg.base_dn }}" required>
+      </label>
+      <label>HTTP Port
+        <input type="number" name="http_port" value="{{ cfg.http_port }}" min="1" max="65535" required>
+      </label>
+      <p class="muted">Catatan: mengubah HTTP Port memerlukan restart EXE/aplikasi agar berlaku.</p>
+      <label>Session Timeout (menit)
+        <input type="number" name="session_timeout_min" value="{{ cfg.session_timeout_min }}" min="1" required>
+      </label>
+      <label>LDAPS Verify
+        <select name="ldaps_verify">
+          <option value="full" {% if cfg.ldaps_verify == "full" %}selected{% endif %}>full</option>
+          <option value="none" {% if cfg.ldaps_verify == "none" %}selected{% endif %}>none</option>
+        </select>
+      </label>
+      <button type="submit" class="btn-primary">Simpan Konfigurasi</button>
+    </form>
+  </section>
 
-<section class="panel">
-  <h2>Ganti Password Admin Lokal</h2>
-  <form method="post" action="/settings">
-    <label>Password lama
-      <input type="password" name="old_password" autocomplete="current-password" required>
-    </label>
-    <label>Password baru
-      <input type="password" name="new_password" autocomplete="new-password" minlength="8" required>
-    </label>
-    <label>Konfirmasi password baru
-      <input type="password" name="confirm_new_password" autocomplete="new-password" minlength="8" required>
-    </label>
-    <button type="submit">Ganti Password</button>
-  </form>
-</section>
+  <section class="panel">
+    <h2>Ganti Password Admin Lokal</h2>
+    <form method="post" action="/settings" class="stack-form">
+      <label>Password lama
+        <input type="password" name="old_password" autocomplete="current-password" required>
+      </label>
+      <label>Password baru
+        <input type="password" name="new_password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <label>Konfirmasi password baru
+        <input type="password" name="confirm_new_password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <button type="submit" class="btn-primary">Ganti Password</button>
+    </form>
+  </section>
+</div>
 {% endblock %}

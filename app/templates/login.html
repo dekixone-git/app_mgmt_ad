@@ -2,16 +2,23 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Login Admin Lokal</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body class="login-page">
-  <h1>Login Admin Lokal</h1>
-  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  <form method="post" action="/login" class="login-card">
-    <label>Username <input type="text" name="username" required></label>
-    <label>Password <input type="password" name="password" required></label>
-    <button type="submit">Masuk</button>
-  </form>
+  <main class="auth-shell">
+    <div class="auth-header">
+      <span class="brand-mark brand-mark-lg" aria-hidden="true">AD</span>
+      <h1>Login Admin Lokal</h1>
+      <p class="page-subtitle">Masuk dengan akun administrator lokal untuk melanjutkan.</p>
+    </div>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/login" class="login-card stack-form">
+      <label>Username <input type="text" name="username" autocomplete="username" required></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+      <button type="submit" class="btn-primary btn-block">Masuk</button>
+    </form>
+  </main>
 </body>
 </html>

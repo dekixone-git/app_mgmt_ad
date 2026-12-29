@@ -159,12 +159,16 @@
       row.dataset.dn = user.dn || "";
 
       var samCell = document.createElement("td");
+      samCell.dataset.label = "NIP";
       samCell.textContent = user.sam || "-";
       var nameCell = document.createElement("td");
+      nameCell.dataset.label = "NAMA";
       nameCell.textContent = user.display_name || "-";
       var statusCell = document.createElement("td");
+      statusCell.dataset.label = "Status";
       appendStatusBadge(statusCell, user);
       var pwdCell = document.createElement("td");
+      pwdCell.dataset.label = "Must Change Password";
       appendMustChangeBadge(pwdCell, user);
 
       row.appendChild(samCell);
@@ -196,6 +200,9 @@
     });
     if (row) {
       row.classList.add("selected");
+    }
+    if (window.innerWidth <= 960 && actionPanel.scrollIntoView) {
+      actionPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }
 

@@ -214,5 +214,28 @@ def test_dashboard_script_exposes_active_and_disabled_status(client, monkeypatch
     for marker in ('textContent = "active"', 'textContent = "disabled"',
                    "appendStatusBadge", "appendMustChangeBadge",
                    "user.display_name || \"-\"", "user.sam || \"-\"",
-                   "cleared_password_never_expires"):
+                   "cleared_password_never_expires",
+                   'dataset.label = "NIP"', 'dataset.label = "NAMA"'):
         assert marker in js
+
+
+def test_ui_pages_have_viewport_and_responsive_layout(client, monkeypatch):
+    for path in ("/login",):
+        html = client.get(path).get_data(as_text=True)
+        assert 'name="viewport"' in html
+
+    login_full(client, monkeypatch)
+    dash = client.get("/").get_data(as_text=True)
+    assert 'name="viewport"' in dash
+    assert 'class="dashboard-grid"' in dash
+    assert 'class="table-wrap"' in dash
+
+    settings = client.get("/settings").get_data(as_text=True)
+    assert 'class="settings-grid"' in settings
+
+    audit_html = client.get("/audit").get_data(as_text=True)
+    assert 'class="table-wrap"' in audit_html
+
+    css = client.get("/static/style.css").get_data(as_text=True)
+    assert "@media" in css
+    assert "max-width: 900px" not in css

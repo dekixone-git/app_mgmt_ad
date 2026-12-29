@@ -6,17 +6,22 @@
   <title>{% block title %}AD Password Reset{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="app-body">
   <header class="topbar">
-    <span class="brand">AD Password Reset</span>
-    <nav>
-      <a href="/">Dashboard</a>
-      <a href="/audit">Audit</a>
-      <a href="/settings">Settings</a>
-      <form method="post" action="/logout" class="inline-form">
-        <button type="submit" class="link-button">Logout</button>
-      </form>
-    </nav>
+    <div class="topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">AD</span>
+        <span>AD Password Reset</span>
+      </a>
+      <nav aria-label="Navigasi utama">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/audit" class="nav-link">Audit</a>
+        <a href="/settings" class="nav-link">Settings</a>
+        <form method="post" action="/logout" class="inline-form">
+          <button type="submit" class="link-button nav-link nav-logout">Logout</button>
+        </form>
+      </nav>
+    </div>
   </header>
   <main class="container">
     {% block content %}{% endblock %}

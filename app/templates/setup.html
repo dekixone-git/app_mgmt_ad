@@ -2,14 +2,20 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Setup Awal</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body class="login-page">
-  <h1>Setup Awal</h1>
-  <p class="warning" role="note">Peringatan: wizard ini hanya bisa dibuka dari laptop yang menjalankan EXE (localhost only).</p>
-  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  <form method="post" action="/setup" class="login-card">
+  <main class="auth-shell setup-shell">
+    <div class="auth-header">
+      <span class="brand-mark brand-mark-lg" aria-hidden="true">AD</span>
+      <h1>Setup Awal</h1>
+      <p class="page-subtitle">Konfigurasi awal koneksi Active Directory dan dua akun admin lokal.</p>
+    </div>
+    <p class="warning" role="note">Peringatan: wizard ini hanya bisa dibuka dari laptop yang menjalankan EXE (localhost only).</p>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/setup" class="login-card stack-form">
     <section class="panel">
       <h2>1. Active Directory</h2>
       <label>DC Host
@@ -52,7 +58,8 @@
       </label>
     </section>
 
-    <button type="submit">Selesaikan Setup</button>
-  </form>
+    <button type="submit" class="btn-primary btn-block">Selesaikan Setup</button>
+    </form>
+  </main>
 </body>
 </html>

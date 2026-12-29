@@ -2,15 +2,21 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Setup Selesai</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body class="login-page">
-  <h1>Setup Selesai</h1>
-  <div class="login-card">
-    <p>Setup selesai. Buka aplikasi dari laptop lain di jaringan yang sama melalui:</p>
-    <p><strong>http://{{ lan_ip }}:{{ http_port }}</strong></p>
-    <p class="muted">Aplikasi kini mendengarkan di semua interface jaringan pada port tersebut.</p>
-  </div>
+  <main class="auth-shell">
+    <div class="auth-header">
+      <span class="brand-mark brand-mark-lg" aria-hidden="true">AD</span>
+      <h1>Setup Selesai</h1>
+    </div>
+    <div class="login-card">
+      <p>Setup selesai. Buka aplikasi dari laptop lain di jaringan yang sama melalui:</p>
+      <p class="lan-url"><strong>http://{{ lan_ip }}:{{ http_port }}</strong></p>
+      <p class="muted">Aplikasi kini mendengarkan di semua interface jaringan pada port tersebut.</p>
+    </div>
+  </main>
 </body>
 </html>

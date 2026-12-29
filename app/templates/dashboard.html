@@ -1,51 +1,68 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
-<h1>Dashboard</h1>
+<div class="page-header">
+  <div>
+    <h1>Dashboard Manajemen Akun AD</h1>
+    <p class="page-subtitle">Pilih group unit, cari akun berdasarkan Nama atau NIP, lalu reset password atau atur status akun.</p>
+  </div>
+</div>
 
-<section class="panel">
-  <h2>Pilih Group</h2>
-  <div id="group-list" class="group-list" role="group" aria-label="Daftar Group"></div>
-  <p id="group-error" class="error" role="alert"></p>
+<div class="dashboard-grid">
+  <section class="panel panel-main">
+    <div class="panel-header">
+      <h2>Pilih Group</h2>
+    </div>
+    <div id="group-list" class="group-list" role="group" aria-label="Daftar Group"></div>
+    <p id="group-error" class="error" role="alert"></p>
 
-  <label for="search-input">Cari user (Nama atau NIP)</label>
-  <input type="search" id="search-input" placeholder="Pilih group terlebih dahulu" autocomplete="off" disabled>
-  <p id="result-hint" class="muted">Pilih group terlebih dahulu.</p>
-  <p id="search-error" class="error" role="alert"></p>
-  <table id="users-table" class="data-table">
-    <thead>
-      <tr>
-        <th>NIP</th>
-        <th>NAMA</th>
-        <th>Status</th>
-        <th>Must Change Password</th>
-      </tr>
-    </thead>
-    <tbody id="users-body"></tbody>
-  </table>
-</section>
+    <div class="search-bar">
+      <label for="search-input">Cari user (Nama atau NIP)</label>
+      <input type="search" id="search-input" placeholder="Pilih group terlebih dahulu" autocomplete="off" disabled>
+    </div>
+    <p id="result-hint" class="muted">Pilih group terlebih dahulu.</p>
+    <p id="search-error" class="error" role="alert"></p>
+    <div class="table-wrap">
+      <table id="users-table" class="data-table users-table">
+        <thead>
+          <tr>
+            <th>NIP</th>
+            <th>NAMA</th>
+            <th>Status</th>
+            <th>Must Change Password</th>
+          </tr>
+        </thead>
+        <tbody id="users-body"></tbody>
+      </table>
+    </div>
+  </section>
 
-<section id="action-panel" class="panel hidden">
-  <h2>Aksi: <span id="selected-name"></span></h2>
-  <p id="selected-dn" class="muted"></p>
-  <p id="action-error" class="error" role="alert"></p>
-  <p id="action-success" class="success" role="status"></p>
-  <form id="reset-form">
-    <label>Password baru
-      <input type="password" id="new-password" autocomplete="new-password" required>
-    </label>
-    <label>Konfirmasi password
-      <input type="password" id="confirm-password" autocomplete="new-password" required>
-    </label>
-    <label class="checkbox-label" for="must-change">
-      <input type="checkbox" id="must-change" checked>
-      <span>User must change password at next logon</span>
-    </label>
-    <p class="muted">Jika dicentang, user wajib mengganti password saat login pertama. Jika tidak dicentang, password baru langsung berlaku sebagai password default.</p>
-    <button type="submit">Reset Password</button>
-  </form>
-  <button type="button" id="toggle-disabled"></button>
-</section>
+  <section id="action-panel" class="panel panel-action hidden">
+    <div class="panel-header">
+      <h2>Aksi: <span id="selected-name"></span></h2>
+      <p id="selected-dn" class="muted dn-text"></p>
+    </div>
+    <p id="action-error" class="error" role="alert"></p>
+    <p id="action-success" class="success" role="status"></p>
+    <form id="reset-form" class="stack-form">
+      <label>Password baru
+        <input type="password" id="new-password" autocomplete="new-password" required>
+      </label>
+      <label>Konfirmasi password
+        <input type="password" id="confirm-password" autocomplete="new-password" required>
+      </label>
+      <label class="checkbox-label" for="must-change">
+        <input type="checkbox" id="must-change" checked>
+        <span>User must change password at next logon</span>
+      </label>
+      <p class="muted">Jika dicentang, user wajib mengganti password saat login pertama. Jika tidak dicentang, password baru langsung berlaku sebagai password default.</p>
+      <div class="action-buttons">
+        <button type="submit" class="btn-primary">Reset Password</button>
+        <button type="button" id="toggle-disabled" class="btn-secondary"></button>
+      </div>
+    </form>
+  </section>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='app.js') }}"></script>
