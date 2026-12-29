@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from ldap3 import SUBTREE, MODIFY_REPLACE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
+from ldap3.utils.dn import parse_dn
 
 
 class AdError(Exception):
@@ -50,8 +51,32 @@ def _page_cookie(conn):
     return value.get("cookie") or None
 
 
-def _split_dn(dn: str) -> list[str]:
-    return [part.strip() for part in dn.split(",") if part.strip()]
+def _unescape_dn_value(value: str) -> str:
+    if "\\" not in value:
+        return value
+    raw = bytearray()
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "\\" and i + 1 < len(value):
+            pair = value[i + 1:i + 3]
+            if len(pair) == 2 and all(c in "0123456789abcdefABCDEF" for c in pair):
+                raw.append(int(pair, 16))
+                i += 3
+                continue
+            raw.extend(value[i + 1].encode("utf-8"))
+            i += 2
+            continue
+        raw.extend(ch.encode("utf-8"))
+        i += 1
+    return raw.decode("utf-8", errors="replace")
+
+
+def _parse_rdns(dn: str) -> list[tuple[str, str]]:
+    return [
+        (attr.lower(), _unescape_dn_value(value))
+        for attr, value, _separator in parse_dn(dn, strip=True)
+    ]
 
 
 def _paged_search(conn, base_dn, search_filter, attributes, operation):
@@ -130,18 +155,26 @@ def search_groups(conn, base_dn: str) -> list[dict]:
     entries = _paged_search(
         conn, base_dn, "(&(objectClass=organizationalUnit)(ou=users))",
         ["distinguishedName"], "group search")
-    base_depth = len(_split_dn(base_dn))
+    try:
+        base = [(attr, value.casefold()) for attr, value in _parse_rdns(base_dn)]
+    except LDAPException as e:
+        raise AdError(f"group search failed: {e}") from e
     groups = {}
     for entry in entries:
-        parts = _split_dn(entry.entry_dn)
-        if len(parts) != base_depth + 2:
+        try:
+            rdns = _parse_rdns(entry.entry_dn)
+        except LDAPException:
             continue
-        parent_parts = parts[1:]
-        name = parent_parts[0].split("=", 1)[-1].strip()
-        if not name:
+        if len(rdns) != len(base) + 2:
+            continue
+        normalized = [(attr, value.casefold()) for attr, value in rdns]
+        if normalized[0] != ("ou", "users") or normalized[2:] != base:
+            continue
+        attr, name = rdns[1]
+        if attr != "ou" or not name:
             continue
         groups[entry.entry_dn] = {"name": name, "dn": entry.entry_dn}
-    return sorted(groups.values(), key=lambda g: g["name"].upper())
+    return sorted(groups.values(), key=lambda g: g["name"].casefold())
 
 
 def reset_password(conn, dn: str, new_password: str, must_change: bool = True) -> None:

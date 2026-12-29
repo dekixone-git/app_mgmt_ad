@@ -1,5 +1,6 @@
 import functools
 import socket
+import time
 from threading import Event, Thread
 
 from flask import (Flask, current_app, jsonify, make_response, redirect,
@@ -121,6 +122,21 @@ def _parse_int(raw):
         return None
 
 
+_GROUPS_CACHE_TTL_S = 60.0
+
+
+def _get_groups(conn, cfg, session, refresh=False):
+    key = (cfg.get("dc_host"), cfg.get("ldaps_port"), cfg["base_dn"])
+    cache = getattr(session, "_groups_cache", None)
+    now = time.time()
+    if (not refresh and cache is not None and cache["key"] == key
+            and now - cache["at"] < _GROUPS_CACHE_TTL_S):
+        return cache["groups"]
+    groups = ad_module.search_groups(conn, cfg["base_dn"])
+    session._groups_cache = {"key": key, "at": now, "groups": groups}
+    return groups
+
+
 def create_app() -> Flask:
     app = Flask(
         __name__,
@@ -154,7 +170,7 @@ def create_app() -> Flask:
     @require_ad
     def api_groups():
         def _run(conn, cfg, session):
-            groups = ad_module.search_groups(conn, cfg["base_dn"])
+            groups = _get_groups(conn, cfg, session, refresh=True)
             return jsonify(groups), 200
 
         return _ad_call(_run)
@@ -168,7 +184,7 @@ def create_app() -> Flask:
             return jsonify(ok=False, error="group wajib dipilih"), 400
 
         def _run(conn, cfg, session):
-            groups = ad_module.search_groups(conn, cfg["base_dn"])
+            groups = _get_groups(conn, cfg, session)
             if not any(g["dn"] == group for g in groups):
                 return jsonify(ok=False, error="group tidak valid"), 400
             users = ad_module.search_users(conn, group, q)
@@ -194,8 +210,9 @@ def create_app() -> Flask:
 
         def _run(conn, cfg, session):
             ad_module.reset_password(conn, dn, password, must_change)
+            detail = "must_change" if must_change else "default_password"
             audit.record(audit.ACTION_RESET_PASSWORD, session.local_admin,
-                         session.ad_user, dn, "", "ok")
+                         session.ad_user, dn, detail, "ok")
             return jsonify(ok=True), 200
 
         return _ad_call(_run)

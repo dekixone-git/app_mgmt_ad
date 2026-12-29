@@ -47,6 +47,31 @@ def test_search_groups_discovers_units_with_users_ou():
     ]
 
 
+def test_search_groups_parses_escaped_and_case_insensitive_dns():
+    escaped_dn = r"OU=users,OU=Sales\, East,DC=dgip,DC=go,DC=id"
+    upper_dn = "ou=USERS,ou=TI,DC=DGIP,DC=GO,DC=ID"
+    conn = FakeConn(entries=[
+        FakeEntry(escaped_dn, {}),
+        FakeEntry(upper_dn, {}),
+        FakeEntry("OU=users,OU=Other,DC=other,DC=x", {}),
+    ])
+    groups = ad.search_groups(conn, "DC=dgip,DC=go,DC=id")
+    assert groups == [
+        {"name": "Sales, East", "dn": escaped_dn},
+        {"name": "TI", "dn": upper_dn},
+    ]
+
+
+def test_search_groups_follows_paged_results():
+    first = [FakeEntry("OU=users,OU=TI,DC=dgip,DC=go,DC=id", {})]
+    second = [FakeEntry("OU=users,OU=HCDI,DC=dgip,DC=go,DC=id", {})]
+    conn = PagedFakeConn({None: (first, b"page-2"),
+                          b"page-2": (second, None)})
+    groups = ad.search_groups(conn, "DC=dgip,DC=go,DC=id")
+    assert [g["name"] for g in groups] == ["HCDI", "TI"]
+    assert [call["paged_cookie"] for call in conn.page_calls] == [None, b"page-2"]
+
+
 def test_search_users_parses_uac_and_pwdlastset():
     conn = FakeConn(entries=[
         FakeEntry("CN=Boss,DC=x", {"sAMAccountName": "boss", "displayName": "The Boss",

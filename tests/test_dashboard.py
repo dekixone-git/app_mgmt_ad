@@ -30,6 +30,50 @@ def test_search_users(client, monkeypatch):
     assert seen == {"base": FAKE_GROUPS[0]["dn"], "q": "bo"}
 
 
+def test_search_users_empty_query_forwarded(client, monkeypatch):
+    login_full(client, monkeypatch)
+    import app.main as m
+    monkeypatch.setattr(m.ad_module, "search_groups", lambda conn, base: FAKE_GROUPS)
+    seen = {}
+    monkeypatch.setattr(m.ad_module, "search_users",
+                        lambda conn, base, q: seen.update(base=base, q=q) or [])
+    r = client.get("/api/users", query_string={"group": FAKE_GROUPS[0]["dn"]})
+    assert r.status_code == 200
+    assert seen == {"base": FAKE_GROUPS[0]["dn"], "q": ""}
+
+
+def test_groups_list_surfaces_ad_error_as_400(client, monkeypatch):
+    login_full(client, monkeypatch)
+    import app.main as m
+
+    def boom(conn, base):
+        raise m.ad_module.AdError("ldap down")
+
+    monkeypatch.setattr(m.ad_module, "search_groups", boom)
+    r = client.get("/api/groups")
+    assert r.status_code == 400
+    assert "ldap down" in r.get_json()["error"]
+
+
+def test_groups_list_cached_for_subsequent_user_searches(client, monkeypatch):
+    login_full(client, monkeypatch)
+    import app.main as m
+    calls = []
+
+    def fake_groups(conn, base):
+        calls.append(base)
+        return FAKE_GROUPS
+
+    monkeypatch.setattr(m.ad_module, "search_groups", fake_groups)
+    monkeypatch.setattr(m.ad_module, "search_users", lambda conn, base, q: [])
+    assert client.get("/api/groups").status_code == 200
+    assert client.get("/api/users", query_string={
+        "group": FAKE_GROUPS[0]["dn"], "q": "a"}).status_code == 200
+    assert client.get("/api/users", query_string={
+        "group": FAKE_GROUPS[0]["dn"], "q": "ab"}).status_code == 200
+    assert len(calls) == 1
+
+
 def test_search_users_requires_valid_group(client, monkeypatch):
     login_full(client, monkeypatch)
     import app.main as m
@@ -60,7 +104,7 @@ def test_reset_password_success_audited(client, monkeypatch):
     assert r.status_code == 200 and r.get_json() == {"ok": True}
     assert calls == {"dn": "CN=Boss,DC=x", "must_change": True}
     assert any(e["action"] == "reset_password" and e["target"] == "CN=Boss,DC=x"
-               for e in audit.recent())
+               and e["detail"] == "must_change" for e in audit.recent())
 
 
 def test_reset_password_must_change_false_forwarded(client, monkeypatch):
@@ -75,6 +119,7 @@ def test_reset_password_must_change_false_forwarded(client, monkeypatch):
                           "must_change": False})
     assert r.status_code == 200
     assert calls == {"dn": "CN=Boss,DC=x", "must_change": False}
+    assert audit.recent()[0]["detail"] == "default_password"
 
 
 def test_reset_password_rejects_non_boolean_must_change(client, monkeypatch):
