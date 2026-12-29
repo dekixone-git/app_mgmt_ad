@@ -121,13 +121,51 @@ def connect(cfg: dict, username: str, password: str):
     return conn
 
 
+def _clean_text(value) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    return " ".join(value.split())
+
+
+def _is_nip_like(value: str, sam: str) -> bool:
+    candidate = _clean_text(value)
+    if not candidate:
+        return True
+    sam_value = _clean_text(sam)
+    if sam_value and candidate.casefold() == sam_value.casefold():
+        return True
+    compact = candidate.replace(" ", "").replace(".", "").replace("-", "")
+    return compact.isdigit() and len(compact) >= 6
+
+
+def _display_name(entry, sam: str) -> str:
+    for attr in ("displayName", "cn"):
+        candidate = _clean_text(_attr(entry, attr, ""))
+        if candidate and not _is_nip_like(candidate, sam):
+            return candidate
+    parts = []
+    for attr in ("givenName", "middleName", "sn"):
+        part = _clean_text(_attr(entry, attr, ""))
+        if part and not _is_nip_like(part, sam):
+            parts.append(part)
+    if parts:
+        return " ".join(parts)
+    name = _clean_text(_attr(entry, "name", ""))
+    if name and not _is_nip_like(name, sam):
+        return name
+    return ""
+
+
 def search_users(conn, base_dn: str, query: str) -> list[dict]:
     query = query.strip()
     if query:
         escaped = escape_filter_chars(query)
         search_filter = (
             "(&(objectCategory=person)(objectClass=user)"
-            f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)))"
+            f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)"
+            f"(cn=*{escaped}*)(givenName=*{escaped}*)(sn=*{escaped}*)))"
         )
     else:
         search_filter = (
@@ -135,15 +173,17 @@ def search_users(conn, base_dn: str, query: str) -> list[dict]:
         )
     entries = _paged_search(
         conn, base_dn, search_filter,
-        ["sAMAccountName", "displayName", "userAccountControl", "pwdLastSet"],
+        ["sAMAccountName", "displayName", "cn", "givenName", "middleName",
+         "sn", "userAccountControl", "pwdLastSet"],
         "user search")
     users = []
     for entry in entries:
         uac = int(_attr(entry, "userAccountControl", 0))
+        sam = _attr(entry, "sAMAccountName", "")
         users.append({
             "dn": entry.entry_dn,
-            "sam": _attr(entry, "sAMAccountName", ""),
-            "display_name": _attr(entry, "displayName", ""),
+            "sam": sam,
+            "display_name": _display_name(entry, sam),
             "disabled": bool(uac & 2),
             "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
             "uac": uac,

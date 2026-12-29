@@ -112,11 +112,65 @@ def test_search_users_sends_escaped_filter_and_records_call():
     assert users == []
     (base, search_filter, attributes) = conn.search_calls[0]
     assert base == "DC=x"
+    escaped = "a\\2ab\\28c\\29\\5c"
     assert search_filter == ("(&(objectCategory=person)(objectClass=user)"
-                             "(|(sAMAccountName=*a\\2ab\\28c\\29\\5c*)"
-                             "(displayName=*a\\2ab\\28c\\29\\5c*)))")
-    assert attributes == ["sAMAccountName", "displayName",
-                          "userAccountControl", "pwdLastSet"]
+                             f"(|(sAMAccountName=*{escaped}*)"
+                             f"(displayName=*{escaped}*)"
+                             f"(cn=*{escaped}*)"
+                             f"(givenName=*{escaped}*)"
+                             f"(sn=*{escaped}*)))")
+    assert attributes == ["sAMAccountName", "displayName", "cn", "givenName",
+                          "middleName", "sn", "userAccountControl", "pwdLastSet"]
+
+
+def test_search_users_uses_cn_when_display_name_is_nip():
+    conn = FakeConn(entries=[
+        FakeEntry("CN=Andi Rahmansyah,OU=users,OU=PH,DC=dgip,DC=go,DC=id", {
+            "sAMAccountName": "197506092009121002",
+            "displayName": "197506092009121002",
+            "cn": "Andi Rahmansyah",
+            "givenName": "Andi",
+            "sn": "Rahmansyah",
+            "userAccountControl": 512,
+            "pwdLastSet": 0,
+        }),
+    ])
+    users = ad.search_users(conn, "OU=users,OU=PH,DC=dgip,DC=go,DC=id", "")
+    assert users[0]["sam"] == "197506092009121002"
+    assert users[0]["display_name"] == "Andi Rahmansyah"
+
+
+def test_search_users_builds_name_from_given_and_surname_when_other_names_are_nip():
+    conn = FakeConn(entries=[
+        FakeEntry("CN=197506092009121002,DC=x", {
+            "sAMAccountName": "197506092009121002",
+            "displayName": "197506092009121002",
+            "cn": "197506092009121002",
+            "givenName": "Andi",
+            "middleName": "",
+            "sn": "Rahmansyah",
+            "userAccountControl": 512,
+            "pwdLastSet": 0,
+        }),
+    ])
+    users = ad.search_users(conn, "DC=x", "")
+    assert users[0]["display_name"] == "Andi Rahmansyah"
+
+
+def test_search_users_ignores_numeric_names_equal_to_nip():
+    conn = FakeConn(entries=[
+        FakeEntry("CN=u,DC=x", {
+            "sAMAccountName": "197506092009121002",
+            "displayName": "197506092009121002",
+            "cn": "197506092009121002",
+            "givenName": "197506092009121002",
+            "sn": "197506092009121002",
+            "userAccountControl": 512,
+            "pwdLastSet": 0,
+        }),
+    ])
+    users = ad.search_users(conn, "DC=x", "")
+    assert users[0]["display_name"] == ""
 
 
 def test_search_users_empty_query_uses_single_wildcard_filter():
