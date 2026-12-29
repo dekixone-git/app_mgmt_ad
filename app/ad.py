@@ -1,7 +1,7 @@
 import ssl
 from datetime import datetime, timezone
 
-from ldap3 import SUBTREE, MODIFY_REPLACE, Connection, Server, Tls
+from ldap3 import BASE, SUBTREE, MODIFY_REPLACE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 from ldap3.utils.dn import parse_dn
@@ -217,25 +217,99 @@ def search_groups(conn, base_dn: str) -> list[dict]:
     return sorted(groups.values(), key=lambda g: g["name"].casefold())
 
 
-def reset_password(conn, dn: str, new_password: str, must_change: bool = True) -> None:
+_UAC_DONT_EXPIRE_PASSWD = 0x10000
+
+
+def _read_account_state(conn, dn: str):
+    try:
+        conn.search(dn, "(objectClass=*)", search_scope=BASE,
+                    attributes=["userAccountControl", "pwdLastSet"])
+    except (LDAPException, OSError) as e:
+        raise AdError(f"account state read failed: {e}") from e
+    _check_result(conn, "account state read")
+    if not conn.entries:
+        raise AdError(f"account not found: {dn}")
+    entry = conn.entries[0]
+    try:
+        uac = int(_attr(entry, "userAccountControl", 0))
+    except (TypeError, ValueError):
+        uac = 0
+    return uac, _attr(entry, "pwdLastSet")
+
+
+def reset_password(conn, dn: str, new_password: str,
+                   must_change: bool = True) -> bool:
+    """Reset password and return True if 'Password never expires' was cleared.
+
+    pwdLastSet is written in a separate Modify request because AD updates
+    pwdLastSet automatically while processing unicodePwd and would otherwise
+    overwrite the flag from the same request. The final state is read back
+    because pwdLastSet=0 cannot force a change while UF_DONT_EXPIRE_PASSWD is
+    set on the account.
+    """
     quoted = ('"%s"' % new_password).encode("utf-16-le")
     try:
         conn.modify(dn, {"unicodePwd": [(MODIFY_REPLACE, quoted)]})
     except (LDAPException, OSError) as e:
         raise AdError(f"password reset failed: {e}") from e
     _check_result(conn, "password reset")
-    # pwdLastSet must be written in a separate Modify request: AD's
-    # unicodePwd processing updates pwdLastSet after the password write and
-    # would otherwise overwrite the flag from the same request.
+
+    def state():
+        try:
+            return _read_account_state(conn, dn)
+        except AdError as e:
+            raise AdError(f"password changed but {e.message}") from e
+
+    if must_change:
+        uac, _ = state()
+        cleared_dont_expire = False
+        if uac & _UAC_DONT_EXPIRE_PASSWD:
+            try:
+                conn.modify(dn, {"userAccountControl": [
+                    (MODIFY_REPLACE, uac & ~_UAC_DONT_EXPIRE_PASSWD)]})
+            except (LDAPException, OSError) as e:
+                raise AdError(
+                    "password changed but clearing 'Password never expires' "
+                    f"failed: {e}") from e
+            try:
+                _check_result(conn, "clearing 'Password never expires'")
+            except AdError as e:
+                raise AdError(f"password changed but {e.message}") from e
+            cleared_dont_expire = True
+
+        try:
+            conn.modify(dn, {"pwdLastSet": [(MODIFY_REPLACE, 0)]})
+        except (LDAPException, OSError) as e:
+            raise AdError(
+                f"password changed but must-change flag update failed: {e}") from e
+        try:
+            _check_result(conn, "must-change flag update")
+        except AdError as e:
+            raise AdError(f"password changed but {e.message}") from e
+
+        uac, pwd_last_set = state()
+        if (uac & _UAC_DONT_EXPIRE_PASSWD) or not _is_zero_pwd_last_set(pwd_last_set):
+            raise AdError(
+                "password changed but must-change verification failed: "
+                "pwdLastSet is not 0 or 'Password never expires' is still set")
+        return cleared_dont_expire
+
     try:
-        conn.modify(dn, {"pwdLastSet": [(MODIFY_REPLACE, 0 if must_change else -1)]})
+        conn.modify(dn, {"pwdLastSet": [(MODIFY_REPLACE, -1)]})
     except (LDAPException, OSError) as e:
         raise AdError(
-            f"password changed but must-change flag update failed: {e}") from e
+            f"password changed but default-password flag update failed: {e}") from e
     try:
-        _check_result(conn, "must-change flag update")
+        _check_result(conn, "default-password flag update")
     except AdError as e:
         raise AdError(f"password changed but {e.message}") from e
+
+    _, pwd_last_set = state()
+    if pwd_last_set in (None, "") or _is_zero_pwd_last_set(pwd_last_set):
+        raise AdError(
+            "password changed but default-password verification failed: "
+            "pwdLastSet is still 0")
+    return False
 
 
 def set_disabled(conn, dn: str, disabled: bool) -> None:

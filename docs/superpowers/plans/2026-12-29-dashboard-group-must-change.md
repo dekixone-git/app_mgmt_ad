@@ -4,7 +4,7 @@
 
 **Goal:** Dashboard mengelompokkan user per unit/OU AD untuk pencarian Nama/NIP, dan reset password punya opsi "User must change password at next logon".
 
-**Architecture:** Daftar Group diambil dari `OU=users` di bawah tiap OU unit pada `base_dn`. Pencarian user dijalankan pada DN `OU=users,OU=<unit>,<base_dn>` yang sudah divalidasi server terhadap daftar group. Reset password memakai dua modify LDAP berurutan: `unicodePwd` lalu `pwdLastSet=-1` (password default) atau `pwdLastSet=0` (wajib ganti saat login pertama), karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah.
+**Architecture:** Daftar Group diambil dari `OU=users` di bawah tiap OU unit pada `base_dn`. Pencarian user dijalankan pada DN `OU=users,OU=<unit>,<base_dn>` yang sudah divalidasi server terhadap daftar group. Reset password memakai modify LDAP berurutan: `unicodePwd`, (bila perlu) hapus flag `UF_DONT_EXPIRE_PASSWD` pada `userAccountControl`, lalu `pwdLastSet=-1` (password default) atau `pwdLastSet=0` (wajib ganti saat login pertama), diikuti verifikasi baca-balik `pwdLastSet`/`userAccountControl`. Ini diperlukan karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah dan `pwdLastSet=0` tidak berlaku selama "Password never expires" aktif.
 
 **Tech Stack:** Flask, ldap3 (LDAP paged search), SQLite, vanilla JS/CSS, pytest, PyInstaller onefile.
 

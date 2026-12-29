@@ -122,6 +122,20 @@ def test_reset_password_must_change_false_forwarded(client, monkeypatch):
     assert audit.recent()[0]["detail"] == "default_password"
 
 
+def test_reset_password_cleared_dont_expire_reported_and_audited(client, monkeypatch):
+    login_full(client, monkeypatch)
+    import app.main as m
+    monkeypatch.setattr(m.ad_module, "reset_password",
+                        lambda conn, dn, pw, must_change: True)
+    r = client.post("/api/users/reset-password",
+                    json={"dn": "CN=Boss,DC=x", "password": "New1!AAAA",
+                          "must_change": True})
+    assert r.status_code == 200
+    assert r.get_json() == {"ok": True, "cleared_password_never_expires": True}
+    assert audit.recent()[0]["detail"] == (
+        "must_change; cleared_password_never_expires")
+
+
 def test_reset_password_rejects_non_boolean_must_change(client, monkeypatch):
     login_full(client, monkeypatch)
     import app.main as m
@@ -199,5 +213,6 @@ def test_dashboard_script_exposes_active_and_disabled_status(client, monkeypatch
     js = client.get("/static/app.js").get_data(as_text=True)
     for marker in ('textContent = "active"', 'textContent = "disabled"',
                    "appendStatusBadge", "appendMustChangeBadge",
-                   "user.display_name || \"-\"", "user.sam || \"-\""):
+                   "user.display_name || \"-\"", "user.sam || \"-\"",
+                   "cleared_password_never_expires"):
         assert marker in js

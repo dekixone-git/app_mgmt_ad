@@ -33,6 +33,57 @@ def test_reset_password_without_must_change_unexpires_password():
     assert pw_mod["unicodePwd"] == [(MODIFY_REPLACE, expected)]
 
 
+def test_reset_password_clears_dont_expire_flag_for_must_change():
+    conn = FakeConn(uac=512 + 65536, pwd_last_set=133000000000000000)
+    cleared = ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
+    assert cleared is True
+    assert len(conn.modify_calls) == 3
+    pw_mod, uac_mod, flag_mod = conn.modify_calls
+    assert set(pw_mod) == {"unicodePwd"}
+    assert uac_mod["userAccountControl"] == [(MODIFY_REPLACE, 512)]
+    assert flag_mod["pwdLastSet"] == [(MODIFY_REPLACE, 0)]
+
+
+def test_reset_password_without_dont_expire_does_not_touch_uac():
+    conn = FakeConn(uac=512, pwd_last_set=133000000000000000)
+    cleared = ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
+    assert cleared is False
+    assert len(conn.modify_calls) == 2
+    assert set(conn.modify_calls[1]) == {"pwdLastSet"}
+
+
+def test_reset_password_verifies_pwd_last_set_really_zero_for_must_change():
+    class IgnoresPwdLastSet(FakeConn):
+        def modify(self, dn, changes):
+            result = super().modify(dn, changes)
+            if "pwdLastSet" in changes:
+                self._attrs["pwdLastSet"] = 133000000000000000
+            return result
+
+    conn = IgnoresPwdLastSet(uac=512, pwd_last_set=133000000000000000)
+    with pytest.raises(ad.AdError) as exc:
+        ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
+    assert "password changed" in exc.value.message
+    assert "verification failed" in exc.value.message
+    assert "S3cret" not in exc.value.message
+
+
+def test_reset_password_must_change_false_verifies_pwd_last_set_not_zero():
+    class IgnoresPwdLastSet(FakeConn):
+        def modify(self, dn, changes):
+            result = super().modify(dn, changes)
+            if "pwdLastSet" in changes:
+                self._attrs["pwdLastSet"] = 0
+            return result
+
+    conn = IgnoresPwdLastSet(uac=512, pwd_last_set=0)
+    with pytest.raises(ad.AdError) as exc:
+        ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026', must_change=False)
+    assert "password changed" in exc.value.message
+    assert "verification failed" in exc.value.message
+    assert "S3cret" not in exc.value.message
+
+
 def test_reset_password_reports_flag_failure_after_password_changed():
     class SecondModifyFails(FakeConn):
         def __init__(self):

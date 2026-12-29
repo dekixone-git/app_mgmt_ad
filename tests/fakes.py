@@ -1,6 +1,8 @@
 # tests/fakes.py
 # Test doubles for ldap3, shared by ad and web tests.
 
+from ldap3 import MODIFY_REPLACE
+
 
 class FakeAttr:
     """Mimics an ldap3 attribute holder: entry["attr"].value."""
@@ -38,7 +40,7 @@ class FakeConn:
     roundtrip instead of reading the ctor arg directly.
     """
 
-    def __init__(self, entries=None, bind_error=None, uac=512):
+    def __init__(self, entries=None, bind_error=None, uac=512, pwd_last_set=0):
         self.bind_error = bind_error
         self.result = {"result": 0}
         self.modify_calls = []
@@ -46,6 +48,7 @@ class FakeConn:
         self.entries = []
         self._bound = bind_error is None
         self._uac = uac
+        self._attrs = {"userAccountControl": uac, "pwdLastSet": pwd_last_set}
         self._entries = None if entries is None else list(entries)
 
     @property
@@ -56,13 +59,24 @@ class FakeConn:
         # Extra ldap3 kwargs (search_scope, size_limit, ...) are ignored.
         self.search_calls.append((base, filter, attributes))
         if self._entries is None:
-            self.entries = [FakeEntry(base, {"userAccountControl": self._uac})]
+            self.entries = [FakeEntry(base, dict(self._attrs))]
         else:
             self.entries = list(self._entries)
         return True
 
     def modify(self, dn, changes):
         self.modify_calls.append(dict(changes))
+        for attr in ("userAccountControl", "pwdLastSet"):
+            if attr not in changes:
+                continue
+            operation, value = changes[attr][-1]
+            if operation == MODIFY_REPLACE:
+                if attr == "pwdLastSet" and value == -1:
+                    # AD replaces -1 with the current timestamp (non-zero).
+                    value = 133000000000000000
+                self._attrs[attr] = value
+                if attr == "userAccountControl":
+                    self._uac = value
         return True
 
     def extend(self, *args, **kwargs):

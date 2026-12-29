@@ -262,15 +262,21 @@
         showActionError("Terjadi kesalahan");
         return;
       }
-      newPassword.value = "";
-      confirmPassword.value = "";
-      if (selectedUser && selectedUser.dn === dn) {
-        selectedUser.must_change_pwd = mustChange;
-        updateUserRow(selectedUser);
-      }
-      showActionSuccess(mustChange
-        ? "Password berhasil di-reset. User wajib mengganti password saat login pertama."
-        : "Password berhasil di-reset. Password baru langsung berlaku sebagai password default.");
+      return resp.json().then(function (data) {
+        newPassword.value = "";
+        confirmPassword.value = "";
+        if (selectedUser && selectedUser.dn === dn) {
+          selectedUser.must_change_pwd = mustChange;
+          updateUserRow(selectedUser);
+        }
+        var message = mustChange
+          ? "Password berhasil di-reset. User wajib mengganti password saat login pertama."
+          : "Password berhasil di-reset. Password baru langsung berlaku sebagai password default.";
+        if (data && data.cleared_password_never_expires) {
+          message += " Pengaturan \"Password never expires\" dinonaktifkan agar user wajib ganti password.";
+        }
+        showActionSuccess(message);
+      });
     }).catch(function () {
       showActionError("Gagal menghubungi server");
     });

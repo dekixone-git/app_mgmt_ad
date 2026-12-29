@@ -209,11 +209,17 @@ def create_app() -> Flask:
             return jsonify(ok=False, error="must_change harus boolean"), 400
 
         def _run(conn, cfg, session):
-            ad_module.reset_password(conn, dn, password, must_change)
+            cleared = bool(ad_module.reset_password(
+                conn, dn, password, must_change))
             detail = "must_change" if must_change else "default_password"
+            if cleared:
+                detail += "; cleared_password_never_expires"
             audit.record(audit.ACTION_RESET_PASSWORD, session.local_admin,
                          session.ad_user, dn, detail, "ok")
-            return jsonify(ok=True), 200
+            payload = {"ok": True}
+            if cleared:
+                payload["cleared_password_never_expires"] = True
+            return jsonify(payload), 200
 
         return _ad_call(_run)
 

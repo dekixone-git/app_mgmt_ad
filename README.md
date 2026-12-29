@@ -4,7 +4,7 @@ Aplikasi **admin-only** berbentuk satu file EXE (`ADAdminTool.exe`) yang dijalan
 
 ## Ringkasan & Fitur
 
-- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Aplikasi mengubah `unicodePwd` lebih dulu, lalu pada operasi LDAP **terpisah** mengatur `pwdLastSet`: dicentang → `pwdLastSet = 0` (user wajib mengganti password saat login berikutnya); tidak dicentang → `pwdLastSet = -1` (password baru langsung berlaku sebagai password default; memerlukan hak **Unexpire-Password** pada akun AD admin). Dua operasi terpisah diperlukan karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah dan akan menimpa nilai dari request yang sama.
+- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Aplikasi mengubah `unicodePwd` lebih dulu, lalu pada operasi LDAP **terpisah** mengatur `pwdLastSet`: dicentang → `pwdLastSet = 0` (user wajib mengganti password saat login berikutnya); tidak dicentang → `pwdLastSet = -1` (password baru langsung berlaku sebagai password default; memerlukan hak **Unexpire-Password** pada akun AD admin). Dua operasi terpisah diperlukan karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah dan akan menimpa nilai dari request yang sama. Bila akun memiliki flag `UF_DONT_EXPIRE_PASSWD` (**Password never expires**), flag tersebut dihapus lebih dulu (seperti perilaku ADUC) karena AD tidak menegakkan "must change" selama flag itu aktif. Setelah reset, aplikasi membaca ulang atribut dari AD untuk memverifikasi `pwdLastSet` dan `userAccountControl`.
 - **Enable / Disable akun** (`userAccountControl`, bit `ACCOUNTDISABLE` 0x0002).
 - **Pencarian user per Group unit/OU**: dashboard menampilkan daftar Group otomatis dari OU unit yang punya `OU=users` di bawah base DN; admin memilih Group lalu mencari berdasarkan **Nama atau NIP** (`sAMAccountName`/`displayName`/`cn`/`givenName`/`sn`). Tabel hasil menampilkan kolom **NIP** (`sAMAccountName`), **NAMA** (`displayName`, lalu `cn`, lalu gabungan `givenName`+`middleName`+`sn`; nilai yang sama dengan NIP diabaikan; kosong tampil `-`), **Status** (`active`/`disabled`), dan **Must Change Password** (`must_change_pwd` atau `-`). Akun sistem di `CN=Users` tidak ditampilkan di daftar Group.
 - **Audit log** lokal (SQLite) berisi **50 entri terakhir**: waktu, admin lokal, akun AD, aksi, target, detail (mis. mode reset `must_change` atau `default_password`), status. Audit log **tidak pernah menyimpan password**.
@@ -52,7 +52,7 @@ Hak minimum yang dibutuhkan pada objek user di OU target:
 |---|---|
 | Login (bind LDAPS) | Akun AD valid; tidak perlu hak khusus. |
 | Cari Group & user (`/api/groups`, `/api/users`) | Baca daftar OU (`ou=users`) di bawah base DN, lalu baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` pada user di `OU=users,OU=<unit>` (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
-| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Password diubah lewat modify `unicodePwd`, lalu modify terpisah mengatur `pwdLastSet = 0` (dicentang) atau `-1` (tidak dicentang; butuh extended right **Unexpire-Password**). |
+| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet` (serta `userAccountControl` untuk menghapus flag *Password never expires* bila dicentang). Password diubah lewat modify `unicodePwd`, lalu modify terpisah mengatur `pwdLastSet = 0` (dicentang) atau `-1` (tidak dicentang; butuh extended right **Unexpire-Password**). Aplikasi membaca ulang `pwdLastSet`/`userAccountControl` dan menampilkan error bila hasilnya tidak sesuai. |
 | Enable / Disable akun | Baca dan tulis `userAccountControl` pada objek user di OU target. |
 
 Catatan teknis:
@@ -176,7 +176,7 @@ Checklist berikut **dijalankan manual** bersama pemilik DC `10.2.7.2` menggunaka
 
 - [ ] 1. Wizard first-run dari localhost; setelah selesai, akses dari laptop kedua via `http://<ip>:8080` berhasil.
 - [ ] 2. Login dua lapis dengan akun AD berhak reset → dashboard terbuka dan daftar Group tampil.
-- [ ] 3. Pilih Group unit → cari user uji berdasarkan Nama dan NIP → reset password dengan checkbox **dicentang** → user uji login dan **diminta ganti password**.
+- [ ] 3. Pilih Group unit → cari user uji berdasarkan Nama dan NIP → reset password dengan checkbox **dicentang** → user uji login dan **diminta ganti password**. Jika akun uji sempat memakai *Password never expires*, pastikan aplikasi menonaktifkan flag tersebut dan menampilkan verifikasi berhasil.
 - [ ] 4. Reset password user uji dengan checkbox **tidak dicentang** → user uji login dengan password baru **tanpa diminta ganti password** (password default langsung berlaku; jika gagal dengan akses ditolak, berikan extended right **Unexpire-Password** ke akun AD admin lalu uji ulang).
 - [ ] 5. Disable user uji → login ditolak DC → enable kembali → login normal.
 - [ ] 6. Idle 15 menit → diminta re-enter kredensial AD saja; sesi lokal tetap.
