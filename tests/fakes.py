@@ -71,3 +71,38 @@ class FakeConn:
 
     def unbind(self):
         self._bound = False
+
+
+class PagedFakeConn(FakeConn):
+    """FakeConn that serves pages keyed by the incoming paged cookie.
+
+    Mirrors LDAP paged-results control shape:
+    result["controls"]["1.2.840.113556.1.4.319"]["value"]["cookie"].
+    An unpaged search emulates AD's server-side MaxPageSize failure.
+    """
+
+    def __init__(self, pages):
+        super().__init__(entries=[])
+        self._pages = pages
+        self.page_calls = []
+
+    def search(self, base, filter, attributes=None, **kwargs):
+        self.search_calls.append((base, filter, attributes))
+        paged_size = kwargs.get("paged_size")
+        paged_cookie = kwargs.get("paged_cookie")
+        self.page_calls.append({"paged_size": paged_size,
+                                "paged_cookie": paged_cookie})
+        if not paged_size:
+            self.entries = list(next(iter(self._pages.values()))[0])
+            self.result = {"result": 4, "description": "sizeLimitExceeded",
+                           "message": "MaxPageSize exceeded"}
+            return False
+        key = None if paged_cookie in (b"", "") else paged_cookie
+        entries, next_cookie = self._pages[key]
+        self.entries = list(entries)
+        self.result = {"result": 0, "description": "success"}
+        if next_cookie is not None:
+            self.result["controls"] = {
+                "1.2.840.113556.1.4.319": {"value": {"cookie": next_cookie}}
+            }
+        return True

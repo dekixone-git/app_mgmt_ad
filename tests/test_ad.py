@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from ldap3 import MODIFY_REPLACE
 from app import ad
-from tests.fakes import FakeConn, FakeEntry
+from tests.fakes import FakeConn, FakeEntry, PagedFakeConn
 
 
 def test_reset_password_single_modify_with_quoting():
@@ -67,6 +67,19 @@ def test_search_users_sends_escaped_filter_and_records_call():
                              "(displayName=*a\\2ab\\28c\\29\\5c*)))")
     assert attributes == ["sAMAccountName", "displayName",
                           "userAccountControl", "pwdLastSet"]
+
+
+def test_search_users_follows_paged_results_until_all_users_returned():
+    first = [FakeEntry("CN=A,DC=x", {"sAMAccountName": "a",
+                                     "userAccountControl": 512, "pwdLastSet": 0})]
+    second = [FakeEntry("CN=B,DC=x", {"sAMAccountName": "b",
+                                      "userAccountControl": 514, "pwdLastSet": 0})]
+    conn = PagedFakeConn({None: (first, b"page-2"),
+                          b"page-2": (second, None)})
+    users = ad.search_users(conn, "DC=x", "")
+    assert [u["sam"] for u in users] == ["a", "b"]
+    assert [call["paged_cookie"] for call in conn.page_calls] == [None, b"page-2"]
+    assert all(call["paged_size"] for call in conn.page_calls)
 
 
 def test_search_users_missing_display_name_falls_back_to_empty():

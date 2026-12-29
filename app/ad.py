@@ -37,6 +37,19 @@ def _is_zero_pwd_last_set(value) -> bool:
         return False
 
 
+_PAGED_RESULTS_OID = "1.2.840.113556.1.4.319"
+_USER_PAGE_SIZE = 500
+
+
+def _page_cookie(conn):
+    controls = (conn.result or {}).get("controls") or {}
+    control = controls.get(_PAGED_RESULTS_OID) or {}
+    value = control.get("value") if isinstance(control, dict) else None
+    if not isinstance(value, dict):
+        return None
+    return value.get("cookie") or None
+
+
 def _check_result(conn, operation: str) -> None:
     result = conn.result or {}
     code = result.get("result", 0)
@@ -67,24 +80,30 @@ def search_users(conn, base_dn: str, query: str) -> list[dict]:
         "(&(objectCategory=person)(objectClass=user)"
         f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)))"
     )
-    try:
-        conn.search(base_dn, search_filter, search_scope=SUBTREE,
-                    attributes=["sAMAccountName", "displayName",
-                                "userAccountControl", "pwdLastSet"])
-    except (LDAPException, OSError) as e:
-        raise AdError(f"user search failed: {e}") from e
-    _check_result(conn, "user search")
     users = []
-    for entry in conn.entries:
-        uac = int(_attr(entry, "userAccountControl", 0))
-        users.append({
-            "dn": entry.entry_dn,
-            "sam": _attr(entry, "sAMAccountName", ""),
-            "display_name": _attr(entry, "displayName", ""),
-            "disabled": bool(uac & 2),
-            "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
-            "uac": uac,
-        })
+    cookie = None
+    while True:
+        try:
+            conn.search(base_dn, search_filter, search_scope=SUBTREE,
+                        attributes=["sAMAccountName", "displayName",
+                                    "userAccountControl", "pwdLastSet"],
+                        paged_size=_USER_PAGE_SIZE, paged_cookie=cookie)
+        except (LDAPException, OSError) as e:
+            raise AdError(f"user search failed: {e}") from e
+        _check_result(conn, "user search")
+        for entry in conn.entries:
+            uac = int(_attr(entry, "userAccountControl", 0))
+            users.append({
+                "dn": entry.entry_dn,
+                "sam": _attr(entry, "sAMAccountName", ""),
+                "display_name": _attr(entry, "displayName", ""),
+                "disabled": bool(uac & 2),
+                "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
+                "uac": uac,
+            })
+        cookie = _page_cookie(conn)
+        if not cookie:
+            break
     return users
 
 
