@@ -4,7 +4,7 @@ Aplikasi **admin-only** berbentuk satu file EXE (`ADAdminTool.exe`) yang dijalan
 
 ## Ringkasan & Fitur
 
-- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = 0`, sehingga user wajib mengganti password saat login berikutnya. Tidak dicentang → aplikasi hanya mengubah `unicodePwd`, sehingga password baru langsung berlaku sebagai password default.
+- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = 0`, sehingga user wajib mengganti password saat login berikutnya. Tidak dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = -1`, sehingga password baru langsung berlaku sebagai password default (memerlukan hak **Unexpire-Password** pada akun AD admin).
 - **Enable / Disable akun** (`userAccountControl`, bit `ACCOUNTDISABLE` 0x0002).
 - **Pencarian user per Group unit/OU**: dashboard menampilkan daftar Group otomatis dari OU unit yang punya `OU=users` di bawah base DN; admin memilih Group lalu mencari berdasarkan **Nama atau NIP** (`sAMAccountName`/`displayName`). Akun sistem di `CN=Users` tidak ditampilkan di daftar Group.
 - **Audit log** lokal (SQLite) berisi **50 entri terakhir**: waktu, admin lokal, akun AD, aksi, target, status. Audit log **tidak pernah menyimpan password**.
@@ -52,7 +52,7 @@ Hak minimum yang dibutuhkan pada objek user di OU target:
 |---|---|
 | Login (bind LDAPS) | Akun AD valid; tidak perlu hak khusus. |
 | Cari Group & user (`/api/groups`, `/api/users`) | Baca daftar OU (`ou=users`) di bawah base DN, lalu baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` pada user di `OU=users,OU=<unit>` (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
-| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Mode dicentang mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify; mode tidak dicentang hanya mengirim `unicodePwd`. |
+| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Mode dicentang mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify; mode tidak dicentang mengirim `unicodePwd` dan `pwdLastSet = -1` (butuh extended right **Unexpire-Password**). |
 | Enable / Disable akun | Baca dan tulis `userAccountControl` pada objek user di OU target. |
 
 Catatan teknis:
@@ -78,7 +78,8 @@ Contoh di bawah adalah **panduan umum**; nama menu/opsi dapat sedikit berbeda te
    - **Read** untuk atribut `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` (bila pembacaan belum diizinkan secara default)
    → **Next** → **Finish**.
 7. Untuk **Reset Password**, jalankan **Delegate Control** lagi pada OU yang sama → pilih akun/group yang sama → **Create a custom task** → pilih **Only the following objects in the folder** → **User objects** → lalu centang tugas bawaan **Reset user passwords and force password change at next logon** (opsi ini memberi extended right *Reset Password* beserta hak terkait `pwdLastSet`) → **Next** → **Finish**.
-8. Uji dengan akun admin AD tersebut pada **user uji khusus** di OU target: search, reset password, disable, enable.
+   - Jika ingin memakai opsi checkbox **tidak dicentang** (password langsung berlaku sebagai password default), pastikan akun/group admin AD juga punya extended right **Unexpire-Password** (biasanya diberikan pada level root domain; verifikasi nama/scope-nya di lingkungan Anda). Tanpa hak ini, AD dapat menolak atau tetap memaksa user mengganti password meski checkbox tidak dicentang.
+8. Uji dengan akun admin AD tersebut pada **user uji khusus** di OU target: search, reset password (kedua mode checkbox), disable, enable.
 
 **B. Contoh templat `dsacls` (perlu verifikasi):**
 
@@ -176,7 +177,7 @@ Checklist berikut **dijalankan manual** bersama pemilik DC `10.2.7.2` menggunaka
 - [ ] 1. Wizard first-run dari localhost; setelah selesai, akses dari laptop kedua via `http://<ip>:8080` berhasil.
 - [ ] 2. Login dua lapis dengan akun AD berhak reset → dashboard terbuka dan daftar Group tampil.
 - [ ] 3. Pilih Group unit → cari user uji berdasarkan Nama dan NIP → reset password dengan checkbox **dicentang** → user uji login dan **diminta ganti password**.
-- [ ] 4. Reset password user uji dengan checkbox **tidak dicentang** → user uji login dengan password baru **tanpa diminta ganti password** (password default langsung berlaku).
+- [ ] 4. Reset password user uji dengan checkbox **tidak dicentang** → user uji login dengan password baru **tanpa diminta ganti password** (password default langsung berlaku; jika gagal dengan akses ditolak, berikan extended right **Unexpire-Password** ke akun AD admin lalu uji ulang).
 - [ ] 5. Disable user uji → login ditolak DC → enable kembali → login normal.
 - [ ] 6. Idle 15 menit → diminta re-enter kredensial AD saja; sesi lokal tetap.
 - [ ] 7. Audit log menampilkan semua aksi di langkah 3–6.

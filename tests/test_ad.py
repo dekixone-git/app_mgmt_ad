@@ -22,12 +22,13 @@ def test_reset_password_single_modify_with_quoting():
     assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
 
 
-def test_reset_password_without_must_change_only_changes_unicodepwd():
+def test_reset_password_without_must_change_unexpires_password():
     conn = FakeConn()
     ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026', must_change=False)
     assert len(conn.modify_calls) == 1
     mods = conn.modify_calls[0]
-    assert set(mods) == {"unicodePwd"}
+    assert set(mods) == {"unicodePwd", "pwdLastSet"}
+    assert mods["pwdLastSet"] == [(MODIFY_REPLACE, -1)]
     expected = ('"S3cret!"2026"').encode("utf-16-le")
     assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
 
@@ -91,6 +92,16 @@ def test_search_users_sends_escaped_filter_and_records_call():
                              "(displayName=*a\\2ab\\28c\\29\\5c*)))")
     assert attributes == ["sAMAccountName", "displayName",
                           "userAccountControl", "pwdLastSet"]
+
+
+def test_search_users_empty_query_uses_single_wildcard_filter():
+    conn = FakeConn(entries=[])
+    ad.search_users(conn, "OU=users,OU=TI,DC=x", "")
+    (base, search_filter, _attributes) = conn.search_calls[0]
+    assert base == "OU=users,OU=TI,DC=x"
+    assert search_filter == (
+        "(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))"
+    )
 
 
 def test_search_users_follows_paged_results_until_all_users_returned():

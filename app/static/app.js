@@ -112,6 +112,8 @@
   }
 
   function selectGroup(group, button) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
     selectedGroup = group;
     selectedUser = null;
     actionPanel.classList.add("hidden");
@@ -208,7 +210,7 @@
             return;
           }
           setText(searchError, message);
-          setText(resultHint, "Pilih group " + (selectedGroup.name || "") + ".");
+          setText(resultHint, "Gagal memuat user.");
         });
       }
       return resp.json().then(function (users) {
@@ -226,6 +228,7 @@
         return;
       }
       setText(searchError, "Gagal menghubungi server");
+      setText(resultHint, "Gagal memuat user.");
     });
   }
 

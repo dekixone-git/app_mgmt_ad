@@ -97,11 +97,17 @@ def connect(cfg: dict, username: str, password: str):
 
 
 def search_users(conn, base_dn: str, query: str) -> list[dict]:
-    escaped = escape_filter_chars(query)
-    search_filter = (
-        "(&(objectCategory=person)(objectClass=user)"
-        f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)))"
-    )
+    query = query.strip()
+    if query:
+        escaped = escape_filter_chars(query)
+        search_filter = (
+            "(&(objectCategory=person)(objectClass=user)"
+            f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)))"
+        )
+    else:
+        search_filter = (
+            "(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))"
+        )
     entries = _paged_search(
         conn, base_dn, search_filter,
         ["sAMAccountName", "displayName", "userAccountControl", "pwdLastSet"],
@@ -140,9 +146,10 @@ def search_groups(conn, base_dn: str) -> list[dict]:
 
 def reset_password(conn, dn: str, new_password: str, must_change: bool = True) -> None:
     quoted = ('"%s"' % new_password).encode("utf-16-le")
-    changes = {"unicodePwd": [(MODIFY_REPLACE, quoted)]}
-    if must_change:
-        changes["pwdLastSet"] = [(MODIFY_REPLACE, 0)]
+    changes = {
+        "unicodePwd": [(MODIFY_REPLACE, quoted)],
+        "pwdLastSet": [(MODIFY_REPLACE, 0 if must_change else -1)],
+    }
     try:
         conn.modify(dn, changes)
     except (LDAPException, OSError) as e:
