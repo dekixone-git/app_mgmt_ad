@@ -9,28 +9,52 @@ from app import ad
 from tests.fakes import FakeConn, FakeEntry, PagedFakeConn
 
 
-def test_reset_password_single_modify_with_quoting():
+def test_reset_password_must_change_uses_two_modifies_with_quoting():
     conn = FakeConn()
     ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
-    assert len(conn.modify_calls) == 1
-    mods = conn.modify_calls[0]
-    assert set(mods) == {"unicodePwd", "pwdLastSet"}
-    assert mods["pwdLastSet"] == [(MODIFY_REPLACE, 0)]
-    # controller ruling: corrected to include the closing quote produced by
-    # the spec algorithm ('"%s"' % new_password); brief line 34 omitted it.
+    assert len(conn.modify_calls) == 2
+    pw_mod, flag_mod = conn.modify_calls
+    assert set(pw_mod) == {"unicodePwd"}
+    assert set(flag_mod) == {"pwdLastSet"}
+    assert flag_mod["pwdLastSet"] == [(MODIFY_REPLACE, 0)]
     expected = ('"S3cret!"2026"').encode("utf-16-le")
-    assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
+    assert pw_mod["unicodePwd"] == [(MODIFY_REPLACE, expected)]
 
 
 def test_reset_password_without_must_change_unexpires_password():
     conn = FakeConn()
     ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026', must_change=False)
-    assert len(conn.modify_calls) == 1
-    mods = conn.modify_calls[0]
-    assert set(mods) == {"unicodePwd", "pwdLastSet"}
-    assert mods["pwdLastSet"] == [(MODIFY_REPLACE, -1)]
+    assert len(conn.modify_calls) == 2
+    pw_mod, flag_mod = conn.modify_calls
+    assert set(pw_mod) == {"unicodePwd"}
+    assert set(flag_mod) == {"pwdLastSet"}
+    assert flag_mod["pwdLastSet"] == [(MODIFY_REPLACE, -1)]
     expected = ('"S3cret!"2026"').encode("utf-16-le")
-    assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
+    assert pw_mod["unicodePwd"] == [(MODIFY_REPLACE, expected)]
+
+
+def test_reset_password_reports_flag_failure_after_password_changed():
+    class SecondModifyFails(FakeConn):
+        def __init__(self):
+            super().__init__()
+            self.modify_count = 0
+
+        def modify(self, dn, changes):
+            self.modify_count += 1
+            result = super().modify(dn, changes)
+            if self.modify_count == 2:
+                self.result = {"result": 50,
+                               "description": "insufficientAccessRights",
+                               "message": "denied"}
+            return result
+
+    conn = SecondModifyFails()
+    with pytest.raises(ad.AdError) as exc:
+        ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026')
+    assert "password changed" in exc.value.message
+    assert "insufficientAccessRights" in exc.value.message
+    assert "S3cret" not in exc.value.message
+    assert len(conn.modify_calls) == 2
 
 
 def test_search_groups_discovers_units_with_users_ou():

@@ -219,15 +219,23 @@ def search_groups(conn, base_dn: str) -> list[dict]:
 
 def reset_password(conn, dn: str, new_password: str, must_change: bool = True) -> None:
     quoted = ('"%s"' % new_password).encode("utf-16-le")
-    changes = {
-        "unicodePwd": [(MODIFY_REPLACE, quoted)],
-        "pwdLastSet": [(MODIFY_REPLACE, 0 if must_change else -1)],
-    }
     try:
-        conn.modify(dn, changes)
+        conn.modify(dn, {"unicodePwd": [(MODIFY_REPLACE, quoted)]})
     except (LDAPException, OSError) as e:
         raise AdError(f"password reset failed: {e}") from e
     _check_result(conn, "password reset")
+    # pwdLastSet must be written in a separate Modify request: AD's
+    # unicodePwd processing updates pwdLastSet after the password write and
+    # would otherwise overwrite the flag from the same request.
+    try:
+        conn.modify(dn, {"pwdLastSet": [(MODIFY_REPLACE, 0 if must_change else -1)]})
+    except (LDAPException, OSError) as e:
+        raise AdError(
+            f"password changed but must-change flag update failed: {e}") from e
+    try:
+        _check_result(conn, "must-change flag update")
+    except AdError as e:
+        raise AdError(f"password changed but {e.message}") from e
 
 
 def set_disabled(conn, dn: str, disabled: bool) -> None:

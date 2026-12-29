@@ -4,7 +4,7 @@
 
 **Goal:** Dashboard mengelompokkan user per unit/OU AD untuk pencarian Nama/NIP, dan reset password punya opsi "User must change password at next logon".
 
-**Architecture:** Daftar Group diambil dari `OU=users` di bawah tiap OU unit pada `base_dn`. Pencarian user dijalankan pada DN `OU=users,OU=<unit>,<base_dn>` yang sudah divalidasi server terhadap daftar group. Reset password mengirim `unicodePwd` + `pwdLastSet=-1` (password default) atau `unicodePwd` + `pwdLastSet=0` (wajib ganti saat login pertama).
+**Architecture:** Daftar Group diambil dari `OU=users` di bawah tiap OU unit pada `base_dn`. Pencarian user dijalankan pada DN `OU=users,OU=<unit>,<base_dn>` yang sudah divalidasi server terhadap daftar group. Reset password memakai dua modify LDAP berurutan: `unicodePwd` lalu `pwdLastSet=-1` (password default) atau `pwdLastSet=0` (wajib ganti saat login pertama), karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah.
 
 **Tech Stack:** Flask, ldap3 (LDAP paged search), SQLite, vanilla JS/CSS, pytest, PyInstaller onefile.
 
@@ -42,7 +42,7 @@
 - `GET /api/users?group=<group_dn>&q=<query>` → `200 [...]`; tanpa/invalid group → `400 {"ok": false, "error": ...}`.
 - `POST /api/users/reset-password` JSON `{dn, password, must_change}`; `must_change` harus boolean (default `True` bila tidak dikirim).
 
-- [ ] Test: `search_groups` menemukan unit dari `OU=users,OU=<unit>` (mengabaikan nested), `reset_password(..., must_change=False)` mengirim `unicodePwd` + `pwdLastSet=-1`.
+- [ ] Test: `search_groups` menemukan unit dari `OU=users,OU=<unit>` (mengabaikan nested), `reset_password(..., must_change=False)` mengirim `unicodePwd` lalu `pwdLastSet=-1` dalam dua modify terpisah.
 - [ ] Test: `/api/groups`, `/api/users` validasi group, `/api/users/reset-password` forward `must_change`.
 - [ ] Implement `_paged_search` bersama, `search_groups`, parameter `must_change`, route `/api/groups`, validasi group di `/api/users`.
 - [ ] Jalankan `pytest tests/test_ad.py tests/test_dashboard.py -q` lalu seluruh suite.

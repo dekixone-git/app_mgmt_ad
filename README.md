@@ -4,7 +4,7 @@ Aplikasi **admin-only** berbentuk satu file EXE (`ADAdminTool.exe`) yang dijalan
 
 ## Ringkasan & Fitur
 
-- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = 0`, sehingga user wajib mengganti password saat login berikutnya. Tidak dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = -1`, sehingga password baru langsung berlaku sebagai password default (memerlukan hak **Unexpire-Password** pada akun AD admin).
+- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Aplikasi mengubah `unicodePwd` lebih dulu, lalu pada operasi LDAP **terpisah** mengatur `pwdLastSet`: dicentang → `pwdLastSet = 0` (user wajib mengganti password saat login berikutnya); tidak dicentang → `pwdLastSet = -1` (password baru langsung berlaku sebagai password default; memerlukan hak **Unexpire-Password** pada akun AD admin). Dua operasi terpisah diperlukan karena AD memperbarui `pwdLastSet` otomatis saat `unicodePwd` diubah dan akan menimpa nilai dari request yang sama.
 - **Enable / Disable akun** (`userAccountControl`, bit `ACCOUNTDISABLE` 0x0002).
 - **Pencarian user per Group unit/OU**: dashboard menampilkan daftar Group otomatis dari OU unit yang punya `OU=users` di bawah base DN; admin memilih Group lalu mencari berdasarkan **Nama atau NIP** (`sAMAccountName`/`displayName`/`cn`/`givenName`/`sn`). Tabel hasil menampilkan kolom **NIP** (`sAMAccountName`), **NAMA** (`displayName`, lalu `cn`, lalu gabungan `givenName`+`middleName`+`sn`; nilai yang sama dengan NIP diabaikan; kosong tampil `-`), **Status** (`active`/`disabled`), dan **Must Change Password** (`must_change_pwd` atau `-`). Akun sistem di `CN=Users` tidak ditampilkan di daftar Group.
 - **Audit log** lokal (SQLite) berisi **50 entri terakhir**: waktu, admin lokal, akun AD, aksi, target, detail (mis. mode reset `must_change` atau `default_password`), status. Audit log **tidak pernah menyimpan password**.
@@ -52,7 +52,7 @@ Hak minimum yang dibutuhkan pada objek user di OU target:
 |---|---|
 | Login (bind LDAPS) | Akun AD valid; tidak perlu hak khusus. |
 | Cari Group & user (`/api/groups`, `/api/users`) | Baca daftar OU (`ou=users`) di bawah base DN, lalu baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` pada user di `OU=users,OU=<unit>` (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
-| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Mode dicentang mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify; mode tidak dicentang mengirim `unicodePwd` dan `pwdLastSet = -1` (butuh extended right **Unexpire-Password**). |
+| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Password diubah lewat modify `unicodePwd`, lalu modify terpisah mengatur `pwdLastSet = 0` (dicentang) atau `-1` (tidak dicentang; butuh extended right **Unexpire-Password**). |
 | Enable / Disable akun | Baca dan tulis `userAccountControl` pada objek user di OU target. |
 
 Catatan teknis:
