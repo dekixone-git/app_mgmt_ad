@@ -150,13 +150,28 @@ def create_app() -> Flask:
     def audit_page():
         return render_template("audit.html", entries=audit.recent()), 200
 
+    @app.route("/api/groups", methods=["GET"])
+    @require_ad
+    def api_groups():
+        def _run(conn, cfg, session):
+            groups = ad_module.search_groups(conn, cfg["base_dn"])
+            return jsonify(groups), 200
+
+        return _ad_call(_run)
+
     @app.route("/api/users", methods=["GET"])
     @require_ad
     def api_users():
         q = request.args.get("q", "")
+        group = request.args.get("group", "")
+        if not group:
+            return jsonify(ok=False, error="group wajib dipilih"), 400
 
         def _run(conn, cfg, session):
-            users = ad_module.search_users(conn, cfg["base_dn"], q)
+            groups = ad_module.search_groups(conn, cfg["base_dn"])
+            if not any(g["dn"] == group for g in groups):
+                return jsonify(ok=False, error="group tidak valid"), 400
+            users = ad_module.search_users(conn, group, q)
             return jsonify(users), 200
 
         return _ad_call(_run)
@@ -173,9 +188,12 @@ def create_app() -> Flask:
             return jsonify(ok=False, error="dn wajib diisi"), 400
         if not isinstance(password, str) or not password:
             return jsonify(ok=False, error="password wajib diisi"), 400
+        must_change = data.get("must_change", True)
+        if not isinstance(must_change, bool):
+            return jsonify(ok=False, error="must_change harus boolean"), 400
 
         def _run(conn, cfg, session):
-            ad_module.reset_password(conn, dn, password)
+            ad_module.reset_password(conn, dn, password, must_change)
             audit.record(audit.ACTION_RESET_PASSWORD, session.local_admin,
                          session.ad_user, dn, "", "ok")
             return jsonify(ok=True), 200

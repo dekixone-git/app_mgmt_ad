@@ -4,14 +4,19 @@
 <h1>Dashboard</h1>
 
 <section class="panel">
-  <label for="search-input">Cari user (sAMAccountName / display name)</label>
-  <input type="search" id="search-input" placeholder="Ketik nama atau sam..." autocomplete="off">
+  <h2>Pilih Group</h2>
+  <div id="group-list" class="group-list" role="group" aria-label="Daftar Group"></div>
+  <p id="group-error" class="error" role="alert"></p>
+
+  <label for="search-input">Cari user (Nama atau NIP)</label>
+  <input type="search" id="search-input" placeholder="Pilih group terlebih dahulu" autocomplete="off" disabled>
+  <p id="result-hint" class="muted">Pilih group terlebih dahulu.</p>
   <p id="search-error" class="error" role="alert"></p>
   <table id="users-table" class="data-table">
     <thead>
       <tr>
-        <th>sAMAccountName</th>
-        <th>Display Name</th>
+        <th>NIP</th>
+        <th>Nama</th>
         <th>Status</th>
       </tr>
     </thead>
@@ -31,6 +36,11 @@
     <label>Konfirmasi password
       <input type="password" id="confirm-password" autocomplete="new-password" required>
     </label>
+    <label class="checkbox-label" for="must-change">
+      <input type="checkbox" id="must-change" checked>
+      <span>User must change password at next logon</span>
+    </label>
+    <p class="muted">Jika dicentang, user wajib mengganti password saat login pertama. Jika tidak dicentang, password baru langsung berlaku sebagai password default.</p>
     <button type="submit">Reset Password</button>
   </form>
   <button type="button" id="toggle-disabled"></button>

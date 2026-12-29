@@ -4,9 +4,9 @@ Aplikasi **admin-only** berbentuk satu file EXE (`ADAdminTool.exe`) yang dijalan
 
 ## Ringkasan & Fitur
 
-- **Reset password user AD**, sekaligus menandai akun dengan flag **"User must change password at next logon"** (`pwdLastSet = 0`), sehingga user wajib mengganti password saat login berikutnya.
+- **Reset password user AD** dengan opsi checkbox **"User must change password at next logon"** (default dicentang). Dicentang → aplikasi mengirim `unicodePwd` + `pwdLastSet = 0`, sehingga user wajib mengganti password saat login berikutnya. Tidak dicentang → aplikasi hanya mengubah `unicodePwd`, sehingga password baru langsung berlaku sebagai password default.
 - **Enable / Disable akun** (`userAccountControl`, bit `ACCOUNTDISABLE` 0x0002).
-- **Pencarian user** di AD berdasarkan `sAMAccountName` atau `displayName` di dalam base DN/OU target.
+- **Pencarian user per Group unit/OU**: dashboard menampilkan daftar Group otomatis dari OU unit yang punya `OU=users` di bawah base DN; admin memilih Group lalu mencari berdasarkan **Nama atau NIP** (`sAMAccountName`/`displayName`). Akun sistem di `CN=Users` tidak ditampilkan di daftar Group.
 - **Audit log** lokal (SQLite) berisi **50 entri terakhir**: waktu, admin lokal, akun AD, aksi, target, status. Audit log **tidak pernah menyimpan password**.
 - **Settings**: ubah DC host, port LDAPS, base DN, port HTTP, session timeout, mode verifikasi LDAPS (`full`/`none`), dan ganti password admin lokal milik sendiri.
 - **Login 2 lapis**: akun admin lokal (bcrypt) lalu kredensial AD milik admin; auto-lock setelah idle (default 15 menit).
@@ -51,8 +51,8 @@ Hak minimum yang dibutuhkan pada objek user di OU target:
 | Operasi aplikasi | Atribut / hak AD yang dibutuhkan |
 |---|---|
 | Login (bind LDAPS) | Akun AD valid; tidak perlu hak khusus. |
-| Cari user (`/api/users`) | Baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` dan daftar isi OU (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
-| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet` (aplikasi mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify). |
+| Cari Group & user (`/api/groups`, `/api/users`) | Baca daftar OU (`ou=users`) di bawah base DN, lalu baca `sAMAccountName`, `displayName`, `userAccountControl`, `pwdLastSet` pada user di `OU=users,OU=<unit>` (biasanya sudah dimiliki *Authenticated Users* / *Domain Users*; jika di-hardening, delegasikan Read). |
+| Reset password + flag must-change | Hak **Reset Password** (extended right) dan ability memodifikasi `unicodePwd` + `pwdLastSet`. Mode dicentang mengirim `unicodePwd` dan `pwdLastSet = 0` dalam satu operasi modify; mode tidak dicentang hanya mengirim `unicodePwd`. |
 | Enable / Disable akun | Baca dan tulis `userAccountControl` pada objek user di OU target. |
 
 Catatan teknis:
@@ -150,6 +150,7 @@ Risiko khusus sertifikat **self-signed** di DC: dengan `full`, sertifikat self-s
 - **Tanpa SSO / login terintegrasi Windows**: bind ke AD memakai username/password (simple bind) di atas LDAPS, bukan Kerberos/SSPI. Endpoint `/api/*` mengandalkan cookie sesi aplikasi (lapis lokal + lapis AD), bukan autentikasi Windows.
 - **Tidak ada HTTPS** di aplikasi (lihat catatan keamanan).
 - **Single DC / single domain**: belum mendukung multi-domain/multi-forest; satu `dc_host` dan satu `base_dn` per konfigurasi.
+- **Daftar Group mengikuti struktur OU**: Group di dashboard adalah OU unit yang memiliki child `OU=users` di bawah `base_dn`. Akun sistem di `CN=Users` (mis. Administrator, Guest, krbtgt) tidak ditampilkan.
 - **Batas 72 byte password**: bcrypt **menolak** (tidak pernah memotong) password > 72 byte untuk admin lokal — setup/ganti password gagal bila password terlalu panjang; gunakan password admin lokal yang wajar (minimal 8 karakter).
 - Audit log dibatasi tampilan 50 entri terakhir (data lama tetap ada di `admins.db`).
 - Aplikasi mengandalkan `ldap3` untuk format `pwdLastSet` dan error dari AD; pengujian terhadap DC nyata tetap wajib (lihat checklist di bawah).
@@ -173,8 +174,9 @@ Prasyarat: Python 3.14 (`.venv` di repo) dengan dependensi di `requirements.txt`
 Checklist berikut **dijalankan manual** bersama pemilik DC `10.2.7.2` menggunakan **user uji khusus** (bukan akun produksi). Jangan dijalankan otomatis oleh tool/CI.
 
 - [ ] 1. Wizard first-run dari localhost; setelah selesai, akses dari laptop kedua via `http://<ip>:8080` berhasil.
-- [ ] 2. Login dua lapis dengan akun AD berhak reset → dashboard terbuka.
-- [ ] 3. Search user uji → reset password → user uji login dan **diminta ganti password** (flag bekerja).
-- [ ] 4. Disable user uji → login ditolak DC → enable kembali → login normal.
-- [ ] 5. Idle 15 menit → diminta re-enter kredensial AD saja; sesi lokal tetap.
-- [ ] 6. Audit log menampilkan semua aksi di langkah 3–5.
+- [ ] 2. Login dua lapis dengan akun AD berhak reset → dashboard terbuka dan daftar Group tampil.
+- [ ] 3. Pilih Group unit → cari user uji berdasarkan Nama dan NIP → reset password dengan checkbox **dicentang** → user uji login dan **diminta ganti password**.
+- [ ] 4. Reset password user uji dengan checkbox **tidak dicentang** → user uji login dengan password baru **tanpa diminta ganti password** (password default langsung berlaku).
+- [ ] 5. Disable user uji → login ditolak DC → enable kembali → login normal.
+- [ ] 6. Idle 15 menit → diminta re-enter kredensial AD saja; sesi lokal tetap.
+- [ ] 7. Audit log menampilkan semua aksi di langkah 3–6.

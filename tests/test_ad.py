@@ -22,6 +22,30 @@ def test_reset_password_single_modify_with_quoting():
     assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
 
 
+def test_reset_password_without_must_change_only_changes_unicodepwd():
+    conn = FakeConn()
+    ad.reset_password(conn, "CN=u1,DC=x", 'S3cret!"2026', must_change=False)
+    assert len(conn.modify_calls) == 1
+    mods = conn.modify_calls[0]
+    assert set(mods) == {"unicodePwd"}
+    expected = ('"S3cret!"2026"').encode("utf-16-le")
+    assert mods["unicodePwd"] == [(MODIFY_REPLACE, expected)]
+
+
+def test_search_groups_discovers_units_with_users_ou():
+    conn = FakeConn(entries=[
+        FakeEntry("OU=users,OU=TI,DC=dgip,DC=go,DC=id", {}),
+        FakeEntry("OU=users,OU=HCDI,DC=dgip,DC=go,DC=id", {}),
+        FakeEntry("OU=users,OU=Nested,OU=TI,DC=dgip,DC=go,DC=id", {}),
+        FakeEntry("OU=users,DC=dgip,DC=go,DC=id", {}),
+    ])
+    groups = ad.search_groups(conn, "DC=dgip,DC=go,DC=id")
+    assert groups == [
+        {"name": "HCDI", "dn": "OU=users,OU=HCDI,DC=dgip,DC=go,DC=id"},
+        {"name": "TI", "dn": "OU=users,OU=TI,DC=dgip,DC=go,DC=id"},
+    ]
+
+
 def test_search_users_parses_uac_and_pwdlastset():
     conn = FakeConn(entries=[
         FakeEntry("CN=Boss,DC=x", {"sAMAccountName": "boss", "displayName": "The Boss",

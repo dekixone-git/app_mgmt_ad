@@ -38,7 +38,7 @@ def _is_zero_pwd_last_set(value) -> bool:
 
 
 _PAGED_RESULTS_OID = "1.2.840.113556.1.4.319"
-_USER_PAGE_SIZE = 500
+_PAGE_SIZE = 500
 
 
 def _page_cookie(conn):
@@ -48,6 +48,28 @@ def _page_cookie(conn):
     if not isinstance(value, dict):
         return None
     return value.get("cookie") or None
+
+
+def _split_dn(dn: str) -> list[str]:
+    return [part.strip() for part in dn.split(",") if part.strip()]
+
+
+def _paged_search(conn, base_dn, search_filter, attributes, operation):
+    entries = []
+    cookie = None
+    while True:
+        try:
+            conn.search(base_dn, search_filter, search_scope=SUBTREE,
+                        attributes=attributes, paged_size=_PAGE_SIZE,
+                        paged_cookie=cookie)
+        except (LDAPException, OSError) as e:
+            raise AdError(f"{operation} failed: {e}") from e
+        _check_result(conn, operation)
+        entries.extend(conn.entries)
+        cookie = _page_cookie(conn)
+        if not cookie:
+            break
+    return entries
 
 
 def _check_result(conn, operation: str) -> None:
@@ -80,40 +102,49 @@ def search_users(conn, base_dn: str, query: str) -> list[dict]:
         "(&(objectCategory=person)(objectClass=user)"
         f"(|(sAMAccountName=*{escaped}*)(displayName=*{escaped}*)))"
     )
+    entries = _paged_search(
+        conn, base_dn, search_filter,
+        ["sAMAccountName", "displayName", "userAccountControl", "pwdLastSet"],
+        "user search")
     users = []
-    cookie = None
-    while True:
-        try:
-            conn.search(base_dn, search_filter, search_scope=SUBTREE,
-                        attributes=["sAMAccountName", "displayName",
-                                    "userAccountControl", "pwdLastSet"],
-                        paged_size=_USER_PAGE_SIZE, paged_cookie=cookie)
-        except (LDAPException, OSError) as e:
-            raise AdError(f"user search failed: {e}") from e
-        _check_result(conn, "user search")
-        for entry in conn.entries:
-            uac = int(_attr(entry, "userAccountControl", 0))
-            users.append({
-                "dn": entry.entry_dn,
-                "sam": _attr(entry, "sAMAccountName", ""),
-                "display_name": _attr(entry, "displayName", ""),
-                "disabled": bool(uac & 2),
-                "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
-                "uac": uac,
-            })
-        cookie = _page_cookie(conn)
-        if not cookie:
-            break
+    for entry in entries:
+        uac = int(_attr(entry, "userAccountControl", 0))
+        users.append({
+            "dn": entry.entry_dn,
+            "sam": _attr(entry, "sAMAccountName", ""),
+            "display_name": _attr(entry, "displayName", ""),
+            "disabled": bool(uac & 2),
+            "must_change_pwd": _is_zero_pwd_last_set(_attr(entry, "pwdLastSet")),
+            "uac": uac,
+        })
     return users
 
 
-def reset_password(conn, dn: str, new_password: str) -> None:
+def search_groups(conn, base_dn: str) -> list[dict]:
+    entries = _paged_search(
+        conn, base_dn, "(&(objectClass=organizationalUnit)(ou=users))",
+        ["distinguishedName"], "group search")
+    base_depth = len(_split_dn(base_dn))
+    groups = {}
+    for entry in entries:
+        parts = _split_dn(entry.entry_dn)
+        if len(parts) != base_depth + 2:
+            continue
+        parent_parts = parts[1:]
+        name = parent_parts[0].split("=", 1)[-1].strip()
+        if not name:
+            continue
+        groups[entry.entry_dn] = {"name": name, "dn": entry.entry_dn}
+    return sorted(groups.values(), key=lambda g: g["name"].upper())
+
+
+def reset_password(conn, dn: str, new_password: str, must_change: bool = True) -> None:
     quoted = ('"%s"' % new_password).encode("utf-16-le")
+    changes = {"unicodePwd": [(MODIFY_REPLACE, quoted)]}
+    if must_change:
+        changes["pwdLastSet"] = [(MODIFY_REPLACE, 0)]
     try:
-        conn.modify(dn, {
-            "unicodePwd": [(MODIFY_REPLACE, quoted)],
-            "pwdLastSet": [(MODIFY_REPLACE, 0)],
-        })
+        conn.modify(dn, changes)
     except (LDAPException, OSError) as e:
         raise AdError(f"password reset failed: {e}") from e
     _check_result(conn, "password reset")

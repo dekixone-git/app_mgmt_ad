@@ -1,7 +1,10 @@
 (function () {
   "use strict";
 
+  var groupList = document.getElementById("group-list");
+  var groupError = document.getElementById("group-error");
   var searchInput = document.getElementById("search-input");
+  var resultHint = document.getElementById("result-hint");
   var usersBody = document.getElementById("users-body");
   var searchError = document.getElementById("search-error");
   var actionPanel = document.getElementById("action-panel");
@@ -12,9 +15,12 @@
   var resetForm = document.getElementById("reset-form");
   var newPassword = document.getElementById("new-password");
   var confirmPassword = document.getElementById("confirm-password");
+  var mustChangeInput = document.getElementById("must-change");
   var toggleBtn = document.getElementById("toggle-disabled");
 
   var selectedUser = null;
+  var selectedGroup = null;
+  var searchSeq = 0;
 
   function redirectIfUnauthorized(resp) {
     if (resp.status === 401) {
@@ -63,6 +69,68 @@
     }
   }
 
+  function renderGroups(groups) {
+    groupList.textContent = "";
+    setText(groupError, "");
+    if (!Array.isArray(groups) || groups.length === 0) {
+      var empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = "Group tidak ditemukan";
+      groupList.appendChild(empty);
+      return;
+    }
+    groups.forEach(function (group) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "group-button";
+      button.textContent = group.name || "";
+      button.dataset.dn = group.dn || "";
+      button.addEventListener("click", function () {
+        selectGroup(group, button);
+      });
+      groupList.appendChild(button);
+    });
+  }
+
+  function loadGroups() {
+    setText(groupError, "");
+    fetch("/api/groups", {
+      credentials: "same-origin"
+    }).then(function (resp) {
+      if (redirectIfUnauthorized(resp)) {
+        return;
+      }
+      if (!resp.ok) {
+        return errorMessage(resp).then(function (message) {
+          setText(groupError, message);
+        });
+      }
+      return resp.json().then(renderGroups);
+    }).catch(function () {
+      setText(groupError, "Gagal memuat daftar group");
+    });
+  }
+
+  function selectGroup(group, button) {
+    selectedGroup = group;
+    selectedUser = null;
+    actionPanel.classList.add("hidden");
+    var buttons = groupList.querySelectorAll("button.group-button");
+    Array.prototype.forEach.call(buttons, function (b) {
+      b.classList.remove("selected");
+    });
+    if (button) {
+      button.classList.add("selected");
+    }
+    searchInput.disabled = false;
+    searchInput.placeholder = "Ketik nama atau NIP di " + (group.name || "") + "...";
+    searchInput.value = "";
+    setText(searchError, "");
+    usersBody.textContent = "";
+    searchUsers();
+    searchInput.focus();
+  }
+
   function renderUsers(users) {
     usersBody.textContent = "";
     if (!Array.isArray(users) || users.length === 0) {
@@ -106,6 +174,7 @@
     setText(actionSuccess, "");
     newPassword.value = "";
     confirmPassword.value = "";
+    mustChangeInput.checked = true;
     toggleBtn.textContent = user.disabled ? "Enable Akun" : "Disable Akun";
 
     var rows = usersBody.querySelectorAll("tr.user-row");
@@ -118,9 +187,16 @@
   }
 
   function searchUsers() {
+    if (!selectedGroup) {
+      return;
+    }
     var q = searchInput.value.trim();
+    var seq = ++searchSeq;
     setText(searchError, "");
-    fetch("/api/users?q=" + encodeURIComponent(q), {
+    setText(resultHint, "Memuat user...");
+    var url = "/api/users?group=" + encodeURIComponent(selectedGroup.dn) +
+      "&q=" + encodeURIComponent(q);
+    fetch(url, {
       credentials: "same-origin"
     }).then(function (resp) {
       if (redirectIfUnauthorized(resp)) {
@@ -128,23 +204,39 @@
       }
       if (!resp.ok) {
         return errorMessage(resp).then(function (message) {
+          if (seq !== searchSeq) {
+            return;
+          }
           setText(searchError, message);
+          setText(resultHint, "Pilih group " + (selectedGroup.name || "") + ".");
         });
       }
-      return resp.json().then(renderUsers);
+      return resp.json().then(function (users) {
+        if (seq !== searchSeq) {
+          return;
+        }
+        renderUsers(users);
+        var count = Array.isArray(users) ? users.length : 0;
+        var suffix = q ? ' untuk "' + q + '"' : "";
+        setText(resultHint, count + " user ditemukan di " +
+          (selectedGroup.name || "") + suffix + ".");
+      });
     }).catch(function () {
+      if (seq !== searchSeq) {
+        return;
+      }
       setText(searchError, "Gagal menghubungi server");
     });
   }
 
-  function submitReset(dn, password) {
+  function submitReset(dn, password, mustChange) {
     setText(actionError, "");
     setText(actionSuccess, "");
     fetch("/api/users/reset-password", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dn: dn, password: password })
+      body: JSON.stringify({ dn: dn, password: password, must_change: mustChange })
     }).then(function (resp) {
       if (redirectIfUnauthorized(resp)) {
         return;
@@ -159,10 +251,12 @@
       newPassword.value = "";
       confirmPassword.value = "";
       if (selectedUser && selectedUser.dn === dn) {
-        selectedUser.must_change_pwd = true;
+        selectedUser.must_change_pwd = mustChange;
         updateUserRow(selectedUser);
       }
-      showActionSuccess("Password berhasil di-reset");
+      showActionSuccess(mustChange
+        ? "Password berhasil di-reset. User wajib mengganti password saat login pertama."
+        : "Password berhasil di-reset. Password baru langsung berlaku sebagai password default.");
     }).catch(function () {
       showActionError("Gagal menghubungi server");
     });
@@ -230,7 +324,7 @@
       showActionError("Konfirmasi password tidak cocok");
       return;
     }
-    submitReset(selectedUser.dn, password);
+    submitReset(selectedUser.dn, password, mustChangeInput.checked);
   });
 
   toggleBtn.addEventListener("click", function () {
@@ -238,4 +332,6 @@
       toggleDisabled(selectedUser);
     }
   });
+
+  loadGroups();
 })();
