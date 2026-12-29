@@ -208,6 +208,11 @@ input[type="search"]:disabled {
   font-weight: 600;
 }
 
+.badge-active {
+  background: #dff3e6;
+  color: var(--success);
+}
+
 .badge-disabled {
   background: #fde2e1;
   color: var(--danger);

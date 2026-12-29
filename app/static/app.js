@@ -54,18 +54,26 @@
     setText(actionError, "");
   }
 
-  function appendBadges(cell, user) {
+  function appendStatusBadge(cell, user) {
+    var badge = document.createElement("span");
     if (user.disabled) {
-      var disabledBadge = document.createElement("span");
-      disabledBadge.className = "badge badge-disabled";
-      disabledBadge.textContent = "disabled";
-      cell.appendChild(disabledBadge);
+      badge.className = "badge badge-disabled";
+      badge.textContent = "disabled";
+    } else {
+      badge.className = "badge badge-active";
+      badge.textContent = "active";
     }
+    cell.appendChild(badge);
+  }
+
+  function appendMustChangeBadge(cell, user) {
     if (user.must_change_pwd) {
-      var pwdBadge = document.createElement("span");
-      pwdBadge.className = "badge badge-warn";
-      pwdBadge.textContent = "must_change_pwd";
-      cell.appendChild(pwdBadge);
+      var badge = document.createElement("span");
+      badge.className = "badge badge-warn";
+      badge.textContent = "must_change_pwd";
+      cell.appendChild(badge);
+    } else {
+      cell.textContent = "-";
     }
   }
 
@@ -138,7 +146,7 @@
     if (!Array.isArray(users) || users.length === 0) {
       var emptyRow = document.createElement("tr");
       var emptyCell = document.createElement("td");
-      emptyCell.colSpan = 3;
+      emptyCell.colSpan = 4;
       emptyCell.className = "muted";
       emptyCell.textContent = "Tidak ada user ditemukan";
       emptyRow.appendChild(emptyCell);
@@ -151,15 +159,18 @@
       row.dataset.dn = user.dn || "";
 
       var samCell = document.createElement("td");
-      samCell.textContent = user.sam || "";
+      samCell.textContent = user.sam || "-";
       var nameCell = document.createElement("td");
-      nameCell.textContent = user.display_name || "";
+      nameCell.textContent = user.display_name || "-";
       var statusCell = document.createElement("td");
-      appendBadges(statusCell, user);
+      appendStatusBadge(statusCell, user);
+      var pwdCell = document.createElement("td");
+      appendMustChangeBadge(pwdCell, user);
 
       row.appendChild(samCell);
       row.appendChild(nameCell);
       row.appendChild(statusCell);
+      row.appendChild(pwdCell);
       row.addEventListener("click", function () {
         selectUser(user, row);
       });
@@ -170,7 +181,7 @@
   function selectUser(user, row) {
     selectedUser = user;
     actionPanel.classList.remove("hidden");
-    setText(selectedName, user.display_name || user.sam || "");
+    setText(selectedName, user.display_name || "-");
     setText(selectedDn, user.dn || "");
     setText(actionError, "");
     setText(actionSuccess, "");
@@ -272,8 +283,11 @@
         return;
       }
       var statusCell = row.children[2];
+      var pwdCell = row.children[3];
       statusCell.textContent = "";
-      appendBadges(statusCell, user);
+      pwdCell.textContent = "";
+      appendStatusBadge(statusCell, user);
+      appendMustChangeBadge(pwdCell, user);
     });
   }
 

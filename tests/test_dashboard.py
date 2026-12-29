@@ -180,3 +180,24 @@ def test_dashboard_renders_group_search_and_must_change_controls(client, monkeyp
     for marker in ('id="group-list"', 'id="search-input"', 'id="must-change"',
                    "User must change password at next logon"):
         assert marker in html
+
+
+def test_dashboard_user_table_has_four_columns(client, monkeypatch):
+    login_full(client, monkeypatch)
+    html = client.get("/").get_data(as_text=True)
+    headers = ["<th>NIP</th>", "<th>NAMA</th>", "<th>Status</th>",
+               "<th>Must Change Password</th>"]
+    positions = []
+    for header in headers:
+        assert header in html
+        positions.append(html.index(header))
+    assert positions == sorted(positions)
+
+
+def test_dashboard_script_exposes_active_and_disabled_status(client, monkeypatch):
+    login_full(client, monkeypatch)
+    js = client.get("/static/app.js").get_data(as_text=True)
+    for marker in ('textContent = "active"', 'textContent = "disabled"',
+                   "appendStatusBadge", "appendMustChangeBadge",
+                   "user.display_name || \"-\"", "user.sam || \"-\""):
+        assert marker in js
