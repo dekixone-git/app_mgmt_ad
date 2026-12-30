@@ -7,7 +7,7 @@ from flask import (Flask, current_app, jsonify, make_response, redirect,
                    render_template, request)
 from werkzeug.serving import make_server
 
-from app import ad, admin_store, audit, config
+from app import ad, ad_service, admin_store, audit, config
 from app.auth import RateLimiter, SessionStore
 
 # Module reference for patching in tests (ruling R6): routes call
@@ -34,6 +34,7 @@ def serve():
     while True:
         srv = make_server(host, port, app)
         Thread(target=srv.serve_forever, daemon=True).start()
+        Thread(target=probe_ad, args=(app,), daemon=True).start()
         rebind_event.wait()
         rebind_event.clear()
         srv.shutdown()
@@ -44,6 +45,44 @@ def serve():
 def _cfg() -> dict:
     # Ruling R4: fall back to defaults when the tool is not configured.
     return config.load_config() or dict(config.DEFAULTS)
+
+
+def _set_ad_status(app, ok, username=None, message=""):
+    app.extensions["ad_status"] = {
+        "ok": ok,
+        "username": (username if username is not None
+                     else ad_service.current_username() or ""),
+        "message": message,
+        "checked_at": time.time(),
+    }
+
+
+def _record_ad_status(ok, username, message=""):
+    current_app.extensions["ad_status"] = {
+        "ok": ok,
+        "username": username or "",
+        "message": message,
+        "checked_at": time.time(),
+    }
+
+
+def probe_ad(app):
+    """Bind-test the service account in the background (non-fatal)."""
+    try:
+        username, password = ad_service.load_credentials()
+    except ad_service.AdServiceError as e:
+        _set_ad_status(app, False, ad_service.current_username() or "", e.message)
+        return
+    try:
+        conn = ad_module.connect(_cfg(), username, password)
+    except ad_module.AdError as e:
+        _set_ad_status(app, False, username, e.message)
+        return
+    try:
+        conn.unbind()
+    except Exception:
+        pass
+    _set_ad_status(app, True, username, "")
 
 
 def _wants_json() -> bool:
@@ -75,10 +114,18 @@ def require_ad(view):
         token = request.cookies.get("s")
         store: SessionStore = current_app.extensions["sessions"]
         session = store.get(token) if token else None
-        if session is None or not session.ad_ok:
+        if session is None:
             if _wants_json():
-                return jsonify(ok=False, error="AD authentication required"), 401
-            return redirect("/login/ad")
+                return jsonify(ok=False, error="authentication required"), 401
+            return redirect("/login")
+        try:
+            ad_service.load_credentials()
+        except ad_service.AdServiceError:
+            if _wants_json():
+                return jsonify(
+                    ok=False,
+                    error="service account AD belum diatur atau tidak dapat dibaca"), 401
+            return redirect("/settings")
         return view(*args, **kwargs)
 
     return wrapper
@@ -99,11 +146,18 @@ def _ad_call(view):
     session = _get_session()
     if session is None:
         return jsonify(ok=False, error="authentication required"), 401
+    try:
+        ad_user, ad_password = ad_service.load_credentials()
+    except ad_service.AdServiceError as e:
+        return jsonify(ok=False, error=e.message), 400
+    session.ad_user = ad_user
     cfg = _cfg()
     try:
-        conn = ad_module.connect(cfg, session.ad_user, session.ad_password)
+        conn = ad_module.connect(cfg, ad_user, ad_password)
     except ad_module.AdError as e:
+        _record_ad_status(False, ad_user, e.message)
         return jsonify(ok=False, error=e.message), 400
+    _record_ad_status(True, ad_user, "")
     try:
         return view(conn, cfg, session)
     except ad_module.AdError as e:
@@ -146,6 +200,16 @@ def create_app() -> Flask:
     cfg = _cfg()
     app.extensions["sessions"] = SessionStore(cfg["session_timeout_min"])
     app.extensions["limiter"] = RateLimiter()
+    app.extensions["ad_status"] = {
+        "ok": None,
+        "username": ad_service.current_username() or "",
+        "message": "",
+        "checked_at": None,
+    }
+
+    @app.context_processor
+    def _inject_ad_status():
+        return {"ad_status": current_app.extensions.get("ad_status")}
 
     @app.before_request
     def _refresh_session():
@@ -250,18 +314,65 @@ def create_app() -> Flask:
     def api_audit():
         return jsonify(audit.recent()), 200
 
+    def _service_view_state():
+        username = ad_service.current_username() or ""
+        service_error = None
+        if ad_service.service_path().is_file():
+            try:
+                ad_service.load_credentials()
+            except ad_service.AdServiceError as e:
+                service_error = e.message
+        return username, service_error
+
+    def _render_settings(cfg, error=None):
+        username, service_error = _service_view_state()
+        return render_template("settings.html", cfg=cfg, error=error,
+                               service_username=username,
+                               service_error=service_error), 200
+
     @app.route("/settings", methods=["GET", "POST"])
-    @require_ad
+    @require_local
     def settings():
         if request.method == "GET":
-            return render_template("settings.html", cfg=_cfg(), error=None), 200
+            return _render_settings(_cfg())
         session = _get_session()
         base_cfg = _cfg()
         cfg = dict(base_cfg)
         form = request.form
         error = None
+        service_changed = False
+        service_username = None
 
-        if "dc_host" in form:
+        if "ad_service_user" in form or "ad_service_pass" in form:
+            submitted_user = form.get("ad_service_user", "").strip()
+            submitted_pass = form.get("ad_service_pass", "")
+            current_user = ad_service.current_username() or ""
+            if submitted_pass:
+                if not submitted_user:
+                    error = "Username service account wajib diisi"
+                else:
+                    try:
+                        conn = ad_module.connect(
+                            base_cfg, submitted_user, submitted_pass)
+                    except ad_module.AdError as e:
+                        error = f"Uji bind service account gagal: {e.message}"
+                    else:
+                        try:
+                            conn.unbind()
+                        except Exception:
+                            pass
+                        try:
+                            ad_service.save_credentials(
+                                submitted_user, submitted_pass)
+                        except ad_service.AdServiceError as e:
+                            error = e.message
+                        else:
+                            service_changed = True
+                            service_username = submitted_user
+            elif submitted_user != current_user:
+                error = "Password service account wajib diisi saat mengubah username"
+
+        if error is None and "dc_host" in form:
             value = form.get("dc_host", "").strip()
             if not value:
                 error = "dc_host tidak boleh kosong"
@@ -308,7 +419,7 @@ def create_app() -> Flask:
                 error = "Password lama salah atau password baru tidak valid"
 
         if error is not None:
-            return render_template("settings.html", cfg=base_cfg, error=error), 200
+            return _render_settings(base_cfg, error)
 
         changed = [
             field for field in ("dc_host", "ldaps_port", "base_dn",
@@ -316,12 +427,19 @@ def create_app() -> Flask:
                                 "ldaps_verify")
             if cfg.get(field) != base_cfg.get(field)
         ]
+        if service_changed:
+            changed.append("ad_service_account")
+            session.ad_user = service_username
+            _record_ad_status(True, service_username, "")
         if new_password:
             changed.append("own_password")
         config.save_config(cfg)
         current_app.extensions["sessions"].timeout_min = cfg["session_timeout_min"]
         audit.record(audit.ACTION_SETTINGS, session.local_admin,
-                     session.ad_user, "", ",".join(changed), "ok")
+                     session.ad_user or ad_service.current_username() or "",
+                     "", ",".join(changed), "ok")
+        if service_changed:
+            return redirect("/")
         return redirect("/settings")
 
     def _setup_allowed() -> bool:
@@ -330,7 +448,7 @@ def create_app() -> Flask:
 
     def _setup_defaults() -> dict:
         d = dict(config.DEFAULTS)
-        d.update(admin1_user="", admin2_user="")
+        d.update(admin1_user="", admin2_user="", ad_service_user="")
         return d
 
     def _setup_done_location(http_port: int) -> str:
@@ -363,9 +481,11 @@ def create_app() -> Flask:
             "base_dn": form.get("base_dn", "").strip(),
             "http_port": form.get("http_port", "").strip(),
             "ldaps_verify": form.get("ldaps_verify", ""),
+            "ad_service_user": form.get("ad_service_user", "").strip(),
             "admin1_user": form.get("admin1_user", "").strip(),
             "admin2_user": form.get("admin2_user", "").strip(),
         }
+        ad_service_pass = form.get("ad_service_pass", "")
         admin1_pass = form.get("admin1_pass", "")
         admin2_pass = form.get("admin2_pass", "")
 
@@ -390,6 +510,29 @@ def create_app() -> Flask:
                 error = "Username admin harus berbeda"
             elif len(admin1_pass) < 8 or len(admin2_pass) < 8:
                 error = "Password admin minimal 8 karakter"
+        if error is None:
+            if not values["ad_service_user"] or not ad_service_pass:
+                error = "Username dan password service account AD wajib diisi"
+
+        cfg = {
+            "dc_host": values["dc_host"],
+            "ldaps_port": values["ldaps_port"],
+            "base_dn": values["base_dn"],
+            "http_port": values["http_port"],
+            "ldaps_verify": values["ldaps_verify"],
+            "session_timeout_min": config.DEFAULTS["session_timeout_min"],
+        }
+        if error is None:
+            try:
+                conn = ad_module.connect(
+                    cfg, values["ad_service_user"], ad_service_pass)
+            except ad_module.AdError as e:
+                error = f"Uji bind service account gagal: {e.message}"
+            else:
+                try:
+                    conn.unbind()
+                except Exception:
+                    pass
 
         if error is None:
             try:
@@ -400,18 +543,18 @@ def create_app() -> Flask:
             except ValueError:
                 error = "Data admin tidak valid (username duplikat atau password terlalu panjang)"
 
+        if error is None:
+            try:
+                ad_service.save_credentials(
+                    values["ad_service_user"], ad_service_pass)
+            except ad_service.AdServiceError as e:
+                error = e.message
+
         if error is not None:
             return render_template("setup.html", form=values, error=error), 200
 
-        cfg = {
-            "dc_host": values["dc_host"],
-            "ldaps_port": values["ldaps_port"],
-            "base_dn": values["base_dn"],
-            "http_port": values["http_port"],
-            "ldaps_verify": values["ldaps_verify"],
-            "session_timeout_min": config.DEFAULTS["session_timeout_min"],
-        }
         config.save_config(cfg)
+        _record_ad_status(True, values["ad_service_user"], "")
         audit.record(audit.ACTION_SETUP, "setup", None, "", "", "ok")
         rebind_event.set()
         return redirect(_setup_done_location(values["http_port"]))
@@ -439,56 +582,17 @@ def create_app() -> Flask:
         username = request.form.get("username", "")
         password = request.form.get("password", "")
         if admin_store.verify_admin(username, password):
-            token = current_app.extensions["sessions"].create_local(username)
+            token = current_app.extensions["sessions"].create_local(
+                username, ad_service.current_username() or "")
             audit.record(audit.ACTION_LOGIN_LOCAL, username, None,
                          username, "", "ok")
             limiter.reset(key)
-            resp = make_response(redirect("/login/ad"))
+            resp = make_response(redirect("/"))
             resp.set_cookie("s", token, httponly=True, samesite="Lax")
             return resp
         limiter.record_failure(key)
         return render_template("login.html",
                                error="Username atau password salah"), 200
-
-    def _ad_login(action: str):
-        """Shared body of /login/ad and /reauth-ad (bind + attach + audit)."""
-        limiter: RateLimiter = current_app.extensions["limiter"]
-        key = request.remote_addr or "unknown"
-        if not limiter.allowed(key):
-            return "Terlalu banyak percobaan gagal; coba lagi nanti", 429
-        token = request.cookies.get("s")
-        store: SessionStore = current_app.extensions["sessions"]
-        session = store.get(token) if token else None
-        if session is None:
-            return redirect("/login")
-        ad_username = request.form.get("ad_username", "")
-        ad_password = request.form.get("ad_password", "")
-        form_action = ("/reauth-ad" if action == audit.ACTION_REAUTH_AD
-                       else "/login/ad")
-        try:
-            ad_module.connect(_cfg(), ad_username, ad_password)
-        except ad_module.AdError as e:
-            limiter.record_failure(key)
-            return render_template("login_ad.html", error=e.message,
-                                   form_action=form_action), 200
-        store.attach_ad(token, ad_username, ad_password)
-        audit.record(action, session.local_admin, ad_username,
-                     ad_username, "", "ok")
-        limiter.reset(key)
-        return redirect("/")
-
-    @app.route("/login/ad", methods=["GET", "POST"])
-    @require_local
-    def login_ad():
-        if request.method == "GET":
-            return render_template("login_ad.html", error=None,
-                                   form_action="/login/ad"), 200
-        return _ad_login(audit.ACTION_LOGIN_AD)
-
-    @app.route("/reauth-ad", methods=["POST"])
-    @require_local
-    def reauth_ad():
-        return _ad_login(audit.ACTION_REAUTH_AD)
 
     @app.route("/logout", methods=["POST"])
     def logout():

@@ -36,14 +36,25 @@
     </section>
 
     <section class="panel">
-      <h2>2. HTTP</h2>
+      <h2>2. Akun Layanan AD</h2>
+      <p class="muted">Service account khusus yang dipakai otomatis untuk operasi AD setelah admin login ke UI lokal. Kredensial disimpan terenkripsi (Windows DPAPI) di laptop ini.</p>
+      <label>Username Service Account
+        <input type="text" name="ad_service_user" value="{{ form.ad_service_user }}" autocomplete="off" required>
+      </label>
+      <label>Password Service Account
+        <input type="password" name="ad_service_pass" autocomplete="new-password" required>
+      </label>
+    </section>
+
+    <section class="panel">
+      <h2>3. HTTP</h2>
       <label>HTTP Port
         <input type="number" name="http_port" value="{{ form.http_port }}" min="1" max="65535" required>
       </label>
     </section>
 
     <section class="panel">
-      <h2>3. Akun Admin Lokal</h2>
+      <h2>4. Akun Admin Lokal</h2>
       <label>Username Admin 1
         <input type="text" name="admin1_user" value="{{ form.admin1_user }}" required>
       </label>

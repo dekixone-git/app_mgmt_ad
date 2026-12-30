@@ -10,6 +10,29 @@
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
 <div class="settings-grid">
+  <section class="panel panel-wide">
+    <h2>Akun Layanan AD</h2>
+    {% if service_error %}
+    <p class="error" role="alert">{{ service_error }}</p>
+    {% elif not service_username %}
+    <p class="warning" role="note">Akun layanan AD belum diatur. Dashboard dan operasi AD terkunci sampai akun layanan diisi di bawah.</p>
+    {% else %}
+    <p class="muted">Akun layanan aktif: <strong>{{ service_username }}</strong>. Kredensial disimpan terenkripsi (Windows DPAPI) di laptop ini.</p>
+    {% endif %}
+    <form method="post" action="/settings" class="stack-form">
+      <label>Username service account
+        <input type="text" name="ad_service_user" value="{{ service_username }}" autocomplete="off" required>
+      </label>
+      <label>Password service account
+        <input type="password" name="ad_service_pass" autocomplete="new-password" placeholder="Kosongkan jika tidak mengganti">
+      </label>
+      <p class="muted">Saat password diisi, aplikasi menguji bind ke AD sebelum menyimpan. Gunakan service account khusus dengan delegasi reset password pada OU target.</p>
+      <div class="action-buttons">
+        <button type="submit" class="btn-primary">Simpan Akun Layanan AD</button>
+      </div>
+    </form>
+  </section>
+
   <section class="panel">
     <h2>Konfigurasi</h2>
     <form method="post" action="/settings" class="stack-form">

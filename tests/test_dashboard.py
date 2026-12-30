@@ -229,9 +229,12 @@ def test_ui_pages_have_viewport_and_responsive_layout(client, monkeypatch):
     assert 'name="viewport"' in dash
     assert 'class="dashboard-grid"' in dash
     assert 'class="table-wrap"' in dash
+    assert 'class="ad-indicator' in dash
 
     settings = client.get("/settings").get_data(as_text=True)
     assert 'class="settings-grid"' in settings
+    assert 'name="ad_service_user"' in settings
+    assert 'name="ad_service_pass"' in settings
 
     audit_html = client.get("/audit").get_data(as_text=True)
     assert 'class="table-wrap"' in audit_html
@@ -239,3 +242,5 @@ def test_ui_pages_have_viewport_and_responsive_layout(client, monkeypatch):
     css = client.get("/static/style.css").get_data(as_text=True)
     assert "@media" in css
     assert "max-width: 900px" not in css
+    assert ".ad-indicator" in css
+    assert ".panel-wide" in css

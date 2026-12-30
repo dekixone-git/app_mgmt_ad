@@ -3,8 +3,30 @@
 # dir, admin DB, and audit DB (ruling R10).
 import pytest
 
-from app import admin_store, audit, config
+from app import admin_store, ad_service, audit, config
 from tests.fakes import FakeConn
+
+SERVICE_USER = "svc_adreset"
+SERVICE_PASS = "SvcSecret!9"
+
+
+@pytest.fixture(autouse=True)
+def fake_dpapi(monkeypatch):
+    """Deterministic, portable stand-in for Windows DPAPI in tests.
+
+    `tests/test_ad_service.py` exercises the real DPAPI functions directly.
+    """
+
+    def protect(data: bytes) -> bytes:
+        return b"enc:" + data[::-1]
+
+    def unprotect(data: bytes) -> bytes:
+        if not data.startswith(b"enc:"):
+            raise ValueError("not protected by fake")
+        return data[4:][::-1]
+
+    monkeypatch.setattr(ad_service, "_protect", protect)
+    monkeypatch.setattr(ad_service, "_unprotect", unprotect)
 
 
 @pytest.fixture
@@ -27,14 +49,15 @@ def client(tmp_db, monkeypatch):
 
 
 def login_full(client, monkeypatch):
-    """Complete the two-layer login, patching ad.connect → FakeConn.
+    """Save the service account, patch ad.connect → FakeConn, login locally.
 
-    Returns the session token so tests can manipulate the SessionStore.
+    The AD layer is automatic now; there is no /login/ad step. Returns the
+    session token so tests can manipulate the SessionStore.
     """
     from app import main as main_module
 
+    ad_service.save_credentials(SERVICE_USER, SERVICE_PASS)
     monkeypatch.setattr(main_module.ad_module, "connect", lambda *a, **k: FakeConn())
     client.post("/login", data={"username": "admin1", "password": "Secret1!A"})
-    client.post("/login/ad", data={"ad_username": "CORP\\admin1", "ad_password": "AdSecret!9"})
     token = next(iter(client.application.extensions["sessions"].sessions))
     return token

@@ -9,10 +9,20 @@
 <body class="app-body">
   <header class="topbar">
     <div class="topbar-inner">
-      <a href="/" class="brand">
-        <span class="brand-mark" aria-hidden="true">AD</span>
-        <span>AD Password Reset</span>
-      </a>
+      <div class="brand-group">
+        <a href="/" class="brand">
+          <span class="brand-mark" aria-hidden="true">AD</span>
+          <span>AD Password Reset</span>
+        </a>
+        {% set st = ad_status or {} %}
+        {% if not st.username %}
+        <span class="ad-indicator ad-off" title="{{ st.message or 'Service account AD belum diatur' }}"><span class="ad-dot" aria-hidden="true"></span>AD: belum diatur</span>
+        {% elif st.ok is sameas false %}
+        <span class="ad-indicator ad-bad" title="{{ st.message }}"><span class="ad-dot" aria-hidden="true"></span>AD: gagal</span>
+        {% else %}
+        <span class="ad-indicator ad-ok" title="Service account AD aktif"><span class="ad-dot" aria-hidden="true"></span>AD: {{ st.username }}</span>
+        {% endif %}
+      </div>
       <nav aria-label="Navigasi utama">
         <a href="/" class="nav-link">Dashboard</a>
         <a href="/audit" class="nav-link">Audit</a>
