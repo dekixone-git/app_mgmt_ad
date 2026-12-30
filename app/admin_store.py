@@ -18,7 +18,7 @@ def db_path() -> Path:
 def _connect() -> sqlite3.Connection:
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    return sqlite3.connect(path)
+    return sqlite3.connect(path, timeout=10)
 
 
 def _hash_password(password: str) -> str:

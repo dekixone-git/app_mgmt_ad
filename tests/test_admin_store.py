@@ -4,6 +4,16 @@ from app import admin_store
 ADMINS = [("admin1", "Secret1!A"), ("admin2", "Secret2!B")]
 
 
+def test_connection_waits_for_sqlite_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(admin_store, "_db_override", tmp_path / "admins.db")
+    conn = admin_store._connect()
+    try:
+        timeout_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    finally:
+        conn.close()
+    assert timeout_ms >= 10000
+
+
 def test_create_exactly_two_and_verify(tmp_path, monkeypatch):
     monkeypatch.setattr(admin_store, "_db_override", tmp_path / "admins.db")
     admin_store.init_db()

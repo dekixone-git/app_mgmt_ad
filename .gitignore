@@ -5,5 +5,16 @@ build/
 dist/
 config.json
 admins.db
+ad_service.json
+ad_service.key
 .venv/
 .superpowers/
+
+# Docker runtime data/secrets/certs
+.env
+data/*
+!data/.gitkeep
+secrets/*
+!secrets/.gitkeep
+certs/*
+!certs/.gitkeep

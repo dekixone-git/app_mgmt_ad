@@ -13,9 +13,15 @@
       <h1>Setup Selesai</h1>
     </div>
     <div class="login-card">
+      {% if is_container %}
+      <p>Setup selesai. Aplikasi berjalan di container Docker dan dapat diakses melalui:</p>
+      <p class="lan-url"><strong>http://{{ request.host }}</strong></p>
+      <p class="muted">Port publik mengikuti pemetaan di docker-compose.yml. Wizard /setup sudah ditutup.</p>
+      {% else %}
       <p>Setup selesai. Buka aplikasi dari laptop lain di jaringan yang sama melalui:</p>
       <p class="lan-url"><strong>http://{{ lan_ip }}:{{ http_port }}</strong></p>
       <p class="muted">Aplikasi kini mendengarkan di semua interface jaringan pada port tersebut.</p>
+      {% endif %}
     </div>
   </main>
 </body>

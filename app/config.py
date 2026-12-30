@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -14,9 +15,26 @@ DEFAULTS = {
 _data_dir_override = None
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def is_container() -> bool:
+    return _env_flag("ADADMIN_CONTAINER")
+
+
+def allow_remote_setup() -> bool:
+    return _env_flag("ADADMIN_SETUP_ALLOW_REMOTE")
+
+
 def data_dir() -> Path:
     if _data_dir_override is not None:
         return Path(_data_dir_override)
+    env_dir = os.environ.get("ADADMIN_DATA_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
     return Path(__file__).resolve().parent.parent

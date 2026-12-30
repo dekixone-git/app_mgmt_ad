@@ -17,7 +17,7 @@
     {% elif not service_username %}
     <p class="warning" role="note">Akun layanan AD belum diatur. Dashboard dan operasi AD terkunci sampai akun layanan diisi di bawah.</p>
     {% else %}
-    <p class="muted">Akun layanan aktif: <strong>{{ service_username }}</strong>. Kredensial disimpan terenkripsi (Windows DPAPI) di laptop ini.</p>
+    <p class="muted">Akun layanan aktif: <strong>{{ service_username }}</strong>. Kredensial disimpan terenkripsi {% if is_container %}(Fernet dengan kunci secret container){% else %}(Windows DPAPI){% endif %} di mesin ini.</p>
     {% endif %}
     <form method="post" action="/settings" class="stack-form">
       <label>Username service account
@@ -45,10 +45,17 @@
       <label>Base DN
         <input type="text" name="base_dn" value="{{ cfg.base_dn }}" required>
       </label>
+      {% if is_container %}
+      <label>HTTP Port (Docker)
+        <input type="number" name="http_port" value="8080" readonly>
+      </label>
+      <p class="muted">Di Docker port internal selalu 8080; ubah pemetaan port di docker-compose.yml lalu restart container.</p>
+      {% else %}
       <label>HTTP Port
         <input type="number" name="http_port" value="{{ cfg.http_port }}" min="1" max="65535" required>
       </label>
       <p class="muted">Catatan: mengubah HTTP Port memerlukan restart EXE/aplikasi agar berlaku.</p>
+      {% endif %}
       <label>Session Timeout (menit)
         <input type="number" name="session_timeout_min" value="{{ cfg.session_timeout_min }}" min="1" required>
       </label>

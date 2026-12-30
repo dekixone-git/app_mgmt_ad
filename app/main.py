@@ -22,6 +22,8 @@ _LOCAL_ADDRS = {"127.0.0.1", "::1"}
 
 
 def compute_bind(is_configured: bool, cfg: dict | None = None) -> tuple[str, int]:
+    if config.is_container():
+        return ("0.0.0.0", 8080)
     if not is_configured:
         return ("127.0.0.1", 8080)
     port = cfg["http_port"] if cfg and "http_port" in cfg else config.DEFAULTS["http_port"]
@@ -44,7 +46,10 @@ def serve():
 
 def _cfg() -> dict:
     # Ruling R4: fall back to defaults when the tool is not configured.
-    return config.load_config() or dict(config.DEFAULTS)
+    cfg = config.load_config() or dict(config.DEFAULTS)
+    if config.is_container():
+        cfg["http_port"] = 8080
+    return cfg
 
 
 def _set_ad_status(app, ok, username=None, message=""):
@@ -209,7 +214,14 @@ def create_app() -> Flask:
 
     @app.context_processor
     def _inject_ad_status():
-        return {"ad_status": current_app.extensions.get("ad_status")}
+        return {
+            "ad_status": current_app.extensions.get("ad_status"),
+            "is_container": config.is_container(),
+        }
+
+    @app.route("/healthz", methods=["GET"])
+    def healthz():
+        return jsonify(ok=True), 200
 
     @app.before_request
     def _refresh_session():
@@ -386,12 +398,16 @@ def create_app() -> Flask:
                 cfg["base_dn"] = value
         if error is None:
             for field in ("ldaps_port", "http_port"):
-                if field in form:
-                    value = _parse_int(form.get(field))
-                    if value is None or not 1 <= value <= 65535:
-                        error = f"{field} harus bilangan bulat 1-65535"
-                        break
-                    cfg[field] = value
+                if field not in form:
+                    continue
+                if field == "http_port" and config.is_container():
+                    cfg["http_port"] = 8080
+                    continue
+                value = _parse_int(form.get(field))
+                if value is None or not 1 <= value <= 65535:
+                    error = f"{field} harus bilangan bulat 1-65535"
+                    break
+                cfg[field] = value
         if error is None and "session_timeout_min" in form:
             value = _parse_int(form.get("session_timeout_min"))
             if value is None or value < 1:
@@ -442,9 +458,16 @@ def create_app() -> Flask:
             return redirect("/")
         return redirect("/settings")
 
+    def _remote_setup_open() -> bool:
+        return config.is_container() and config.allow_remote_setup()
+
     def _setup_allowed() -> bool:
-        return (request.remote_addr in _LOCAL_ADDRS
-                and not config.is_configured())
+        if config.is_configured():
+            return False
+        return request.remote_addr in _LOCAL_ADDRS or _remote_setup_open()
+
+    def _setup_done_allowed() -> bool:
+        return request.remote_addr in _LOCAL_ADDRS or _remote_setup_open()
 
     def _setup_defaults() -> dict:
         d = dict(config.DEFAULTS)
@@ -455,7 +478,7 @@ def create_app() -> Flask:
         # After setup the server rebinds: keep the relative 302 when the
         # port is unchanged, otherwise point at the new origin so the
         # browser follows the redirect to the freshly bound server.
-        if http_port == 8080:
+        if config.is_container() or http_port == 8080:
             return "/setup/done"
         host = request.host or "localhost"
         if host.startswith("["):
@@ -488,6 +511,8 @@ def create_app() -> Flask:
         ad_service_pass = form.get("ad_service_pass", "")
         admin1_pass = form.get("admin1_pass", "")
         admin2_pass = form.get("admin2_pass", "")
+        if config.is_container():
+            values["http_port"] = "8080"
 
         error = None
         if not values["dc_host"]:
@@ -561,9 +586,9 @@ def create_app() -> Flask:
 
     @app.route("/setup/done", methods=["GET"])
     def setup_done():
-        if request.remote_addr not in _LOCAL_ADDRS:
+        if not _setup_done_allowed():
             return "Forbidden", 403
-        cfg = config.load_config() or dict(config.DEFAULTS)
+        cfg = _cfg()
         try:
             lan_ip = socket.gethostbyname(socket.gethostname())
         except OSError:
@@ -606,6 +631,9 @@ def create_app() -> Flask:
         resp = make_response(redirect("/login"))
         resp.delete_cookie("s")
         return resp
+
+    if config.is_container():
+        Thread(target=probe_ad, args=(app,), daemon=True).start()
 
     return app
 

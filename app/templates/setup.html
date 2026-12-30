@@ -13,7 +13,11 @@
       <h1>Setup Awal</h1>
       <p class="page-subtitle">Konfigurasi awal koneksi Active Directory dan dua akun admin lokal.</p>
     </div>
+    {% if is_container %}
+    <p class="warning" role="note">Mode Docker: wizard ini dapat dibuka dari perangkat di jaringan selama aplikasi belum terkonfigurasi. Setelah setup selesai, /setup otomatis ditutup.</p>
+    {% else %}
     <p class="warning" role="note">Peringatan: wizard ini hanya bisa dibuka dari laptop yang menjalankan EXE (localhost only).</p>
+    {% endif %}
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <form method="post" action="/setup" class="login-card stack-form">
     <section class="panel">
@@ -37,7 +41,7 @@
 
     <section class="panel">
       <h2>2. Akun Layanan AD</h2>
-      <p class="muted">Service account khusus yang dipakai otomatis untuk operasi AD setelah admin login ke UI lokal. Kredensial disimpan terenkripsi (Windows DPAPI) di laptop ini.</p>
+      <p class="muted">Service account khusus yang dipakai otomatis untuk operasi AD setelah admin login ke UI lokal. Kredensial disimpan terenkripsi {% if is_container %}(Fernet dengan kunci secret container){% else %}(Windows DPAPI){% endif %} di mesin ini.</p>
       <label>Username Service Account
         <input type="text" name="ad_service_user" value="{{ form.ad_service_user }}" autocomplete="off" required>
       </label>
@@ -48,9 +52,16 @@
 
     <section class="panel">
       <h2>3. HTTP</h2>
+      {% if is_container %}
+      <label>HTTP Port (Docker)
+        <input type="number" name="http_port" value="8080" readonly>
+      </label>
+      <p class="muted">Di Docker aplikasi selalu mendengarkan port 8080 di dalam container; port publik diatur di docker-compose.yml.</p>
+      {% else %}
       <label>HTTP Port
         <input type="number" name="http_port" value="{{ form.http_port }}" min="1" max="65535" required>
       </label>
+      {% endif %}
     </section>
 
     <section class="panel">
